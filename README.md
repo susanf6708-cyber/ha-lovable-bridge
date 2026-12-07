@@ -1,0 +1,46 @@
+# HA Lovable Bridge
+
+A small Home Assistant app that exposes selected Home Assistant entity metadata and allowlisted sensor data to a trusted Lovable backend.
+
+## Version
+
+1.1.2
+
+## Features in this version
+
+- `GET /api/inventory/entities` returns entity inventory metadata from Home Assistant's entity, device, and area registries, combined with current entity IDs. It does not return live state values.
+- `GET /api/allowlist` returns the stored read/control permissions list. Requires `X-API-Key`.
+- `PUT /api/allowlist` stores a versioned allowlist after validating its SHA-256 hash and permitted commands. Requires both `X-API-Key` and `X-Admin-Key`.
+- `GET /api/sensors` returns sensor and binary-sensor state only for entities approved for reading in the stored allowlist. Requires `X-API-Key`.
+- `GET /api/temperature` returns one configured temperature entity only when it is approved for reading in the allowlist. Requires `X-API-Key`.
+
+This release does **not** implement Home Assistant service calls or device-control endpoints. The `control` and `commands` fields are validated and stored for future use, but do not cause devices to be controlled by this bridge.
+
+## Configuration
+
+Configure these options in the app's Configuration tab:
+
+- `api_key`: shared API key required by all endpoints.
+- `admin_key`: separate secret required to update the allowlist.
+- `temperature_entity_id`: optional entity ID for the `/api/temperature` endpoint, for example `sensor.living_room_temperature`. Leave blank to disable that endpoint.
+
+Do not put real API keys, passwords, tokens, or private URLs in this repository. Enter secrets only in Home Assistant and the trusted server-side Lovable secrets store.
+
+## Security notes
+
+- Put this app behind an authenticated private tunnel or equivalent access control. Do not expose it directly to the public internet.
+- Keep `api_key` and `admin_key` separate and strong.
+- Only approve entities that the Lovable application actually needs.
+- The bridge stores the allowlist in `/data/allowlist.json` using an atomic file replacement and fails closed if the file is invalid.
+
+## Installation
+
+Add this repository URL in Home Assistant under **Settings → Apps → Install app → menu → Repositories**:
+
+`https://github.com/susanf6708-cyber/ha-lovable-bridge`
+
+Then select **HA Lovable Bridge**, install it, configure the secrets, and start it.
+
+## Important
+
+This is a user-maintained integration. Test it in your own Home Assistant environment before relying on it for important automations or access decisions.
