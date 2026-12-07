@@ -1,0 +1,18 @@
+name: "HA Lovable Bridge"
+version: "1.1.2"
+slug: "ha_lovable_bridge"
+description: "API for Lovable and Home Assistant"
+arch:
+  - amd64
+startup: application
+boot: auto
+init: false
+homeassistant_api: true
+options:
+  api_key: ""
+  admin_key: ""
+  temperature_entity_id: ""
+schema:
+  api_key: password
+  admin_key: password
+  temperature_entity_id: str
