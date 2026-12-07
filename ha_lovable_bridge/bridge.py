@@ -1,0 +1,416 @@
+import asyncio
+import hashlib
+import json
+import os
+import re
+import secrets
+import tempfile
+import threading
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import websockets
+from fastapi import FastAPI, Header, HTTPException
+from pydantic import BaseModel, Field
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+HA_URL = "http://supervisor/core"
+HA_WS_URL = "ws://supervisor/core/websocket"
+ALLOWLIST_FILE = Path("/data/allowlist.json")
+ENTITY_ID_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
+HASH_RE = re.compile(r"^[0-9a-f]{64}$")
+ALLOWLIST_LOCK = threading.Lock()
+
+with open("/data/options.json", encoding="utf-8") as f:
+    OPTIONS = json.load(f)
+
+API_KEY = OPTIONS.get("api_key", "")
+ADMIN_KEY = OPTIONS.get("admin_key", "")
+TEMPERATURE_ENTITY_ID = OPTIONS.get("temperature_entity_id", "").strip()
+
+COMMANDS_BY_DOMAIN = {
+    "light": {"turn_on", "turn_off", "toggle", "brightness"},
+    "switch": {"turn_on", "turn_off", "toggle"},
+    "fan": {"turn_on", "turn_off", "toggle"},
+    "cover": {"open", "close", "stop"},
+    "climate": {"set_temperature", "turn_on", "turn_off"},
+    "lock": {"lock", "unlock"},
+    "scene": {"activate"},
+    "automation": {"enable", "disable", "trigger"},
+}
+
+
+class AllowlistEntry(BaseModel):
+    entity_id: str
+    read: bool
+    control: bool
+    commands: list[str] = Field(default_factory=list)
+
+
+class AllowlistPayload(BaseModel):
+    version: int = Field(ge=1)
+    hash: str
+    entities: list[AllowlistEntry]
+
+
+def _check_api_key(x_api_key: str) -> None:
+    if not API_KEY or not secrets.compare_digest(
+        x_api_key.encode("utf-8"), API_KEY.encode("utf-8")
+    ):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+def _check_admin_key(x_admin_key: str) -> None:
+    if not ADMIN_KEY:
+        raise HTTPException(status_code=503, detail="Bridge admin key is not configured")
+    if not x_admin_key or not secrets.compare_digest(
+        x_admin_key.encode("utf-8"), ADMIN_KEY.encode("utf-8")
+    ):
+        raise HTTPException(status_code=403, detail="Admin authorization required")
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _load_allowlist() -> dict[str, Any]:
+    if not ALLOWLIST_FILE.exists():
+        return {"version": 0, "hash": None, "updated_at": None, "entities": []}
+    try:
+        data = json.loads(ALLOWLIST_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("entities"), list):
+            raise ValueError("Invalid allowlist file")
+        return data
+    except Exception:
+        # Fail closed: a damaged policy file must never grant access.
+        raise HTTPException(status_code=503, detail="Allowlist storage is unavailable")
+
+
+def _canonical_entities(entities: list[dict[str, Any]]) -> bytes:
+    # Property order and compact JSON match the app's buildAllowlist() hashing.
+    normalized = [
+        {
+            "entity_id": item["entity_id"],
+            "read": item["read"],
+            "control": item["control"],
+            "commands": item["commands"],
+        }
+        for item in entities
+    ]
+    return json.dumps(
+        normalized, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+
+
+def _validate_allowlist(payload: AllowlistPayload) -> list[dict[str, Any]]:
+    entities: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    for item in payload.entities:
+        entity_id = item.entity_id
+        if not ENTITY_ID_RE.fullmatch(entity_id):
+            raise HTTPException(status_code=400, detail=f"Invalid entity_id: {entity_id}")
+        if entity_id in seen:
+            raise HTTPException(status_code=400, detail=f"Duplicate entity_id: {entity_id}")
+        seen.add(entity_id)
+
+        domain = entity_id.split(".", 1)[0]
+        commands = item.commands
+
+        if commands != sorted(set(commands)):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Commands must be unique and alphabetically sorted: {entity_id}",
+            )
+        allowed = COMMANDS_BY_DOMAIN.get(domain, set())
+        if any(command not in allowed for command in commands):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Command not allowed for domain {domain}: {entity_id}",
+            )
+        if item.control and (not item.read or not commands):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Control requires read permission and at least one command: {entity_id}",
+            )
+        if not item.control and commands:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Commands must be empty when control is false: {entity_id}",
+            )
+        if not item.read:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Only readable entities may be included: {entity_id}",
+            )
+
+        entities.append(
+            {
+                "entity_id": entity_id,
+                "read": item.read,
+                "control": item.control,
+                "commands": commands,
+            }
+        )
+
+    if entities != sorted(entities, key=lambda x: x["entity_id"]):
+        raise HTTPException(status_code=400, detail="Entities must be sorted by entity_id")
+
+    computed_hash = hashlib.sha256(_canonical_entities(entities)).hexdigest()
+    if not HASH_RE.fullmatch(payload.hash) or not secrets.compare_digest(
+        computed_hash, payload.hash
+    ):
+        raise HTTPException(status_code=400, detail="Allowlist hash does not match entities")
+
+    return entities
+
+
+def _save_allowlist(data: dict[str, Any]) -> None:
+    ALLOWLIST_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(
+        prefix="allowlist.", suffix=".tmp", dir=str(ALLOWLIST_FILE.parent)
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_name, ALLOWLIST_FILE)
+    except Exception:
+        try:
+            os.unlink(temp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _allowed_read_entity_ids() -> set[str]:
+    with ALLOWLIST_LOCK:
+        state = _load_allowlist()
+    return {
+        item["entity_id"]
+        for item in state["entities"]
+        if item.get("read") is True
+    }
+
+
+def _ha_rest_get(path: str) -> Any:
+    token = os.environ.get("SUPERVISOR_TOKEN")
+    if not token:
+        raise RuntimeError("Supervisor token is unavailable")
+    request = urllib.request.Request(
+        f"{HA_URL}{path}",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
+        return json.load(response)
+
+
+async def _ha_ws_command(payload: dict[str, Any], request_id: int) -> Any:
+    token = os.environ.get("SUPERVISOR_TOKEN")
+    if not token:
+        raise RuntimeError("Supervisor token is unavailable")
+
+    async with websockets.connect(
+        HA_WS_URL, open_timeout=10, close_timeout=5, max_size=8 * 1024 * 1024
+    ) as ws:
+        hello = json.loads(await ws.recv())
+        if hello.get("type") != "auth_required":
+            raise RuntimeError("Unexpected Home Assistant WebSocket handshake")
+
+        await ws.send(json.dumps({"type": "auth", "access_token": token}))
+        auth_result = json.loads(await ws.recv())
+        if auth_result.get("type") != "auth_ok":
+            raise RuntimeError("Home Assistant WebSocket authentication failed")
+
+        await ws.send(json.dumps({"id": request_id, **payload}))
+        while True:
+            message = json.loads(await ws.recv())
+            if message.get("id") != request_id:
+                continue
+            if not message.get("success"):
+                raise RuntimeError("Home Assistant registry request failed")
+            return message.get("result")
+
+
+async def _registry_data() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    entity_registry, device_registry, area_registry = await asyncio.gather(
+        _ha_ws_command({"type": "config/entity_registry/list"}, 1),
+        _ha_ws_command({"type": "config/device_registry/list"}, 2),
+        _ha_ws_command({"type": "config/area_registry/list"}, 3),
+    )
+    return entity_registry or [], device_registry or [], area_registry or []
+
+
+@app.get("/api/temperature")
+def get_temperature(x_api_key: str = Header(default="")):
+    _check_api_key(x_api_key)
+    if not ENTITY_ID_RE.fullmatch(TEMPERATURE_ENTITY_ID):
+        raise HTTPException(status_code=503, detail="Temperature entity is not configured")
+    if TEMPERATURE_ENTITY_ID not in _allowed_read_entity_ids():
+        raise HTTPException(status_code=403, detail="Entity is not approved for reading")
+    try:
+        data = _ha_rest_get(f"/api/states/{TEMPERATURE_ENTITY_ID}")
+        return {
+            "entity_id": TEMPERATURE_ENTITY_ID,
+            "temperature": data["state"],
+            "unit": data.get("attributes", {}).get("unit_of_measurement", "°C"),
+            "last_updated": data.get("last_updated"),
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Home Assistant unavailable")
+
+
+@app.get("/api/sensors")
+def get_sensors(x_api_key: str = Header(default="")):
+    _check_api_key(x_api_key)
+    allowed_ids = _allowed_read_entity_ids()
+    try:
+        data = _ha_rest_get("/api/states")
+        sensors = []
+        for entity in data:
+            entity_id = entity.get("entity_id", "")
+            if not entity_id.startswith(("sensor.", "binary_sensor.")):
+                continue
+            if entity_id not in allowed_ids:
+                continue
+            attributes = entity.get("attributes", {})
+            sensors.append(
+                {
+                    "entity_id": entity_id,
+                    "name": attributes.get("friendly_name", entity_id),
+                    "state": entity.get("state"),
+                    "unit": attributes.get("unit_of_measurement"),
+                    "device_class": attributes.get("device_class"),
+                    "state_class": attributes.get("state_class"),
+                    "last_changed": entity.get("last_changed"),
+                    "last_updated": entity.get("last_updated"),
+                }
+            )
+        sensors.sort(key=lambda sensor: sensor["entity_id"])
+        return {"count": len(sensors), "sensors": sensors}
+    except Exception:
+        raise HTTPException(status_code=502, detail="Home Assistant unavailable")
+
+
+@app.get("/api/inventory/entities")
+async def get_inventory_entities(x_api_key: str = Header(default="")):
+    _check_api_key(x_api_key)
+    try:
+        entity_registry, device_registry, area_registry = await _registry_data()
+        states = await asyncio.to_thread(_ha_rest_get, "/api/states")
+
+        devices = {d.get("id"): d for d in device_registry}
+        areas = {a.get("area_id"): a for a in area_registry}
+        registry = {
+            e.get("entity_id"): e
+            for e in entity_registry
+            if e.get("entity_id")
+        }
+        state_by_id = {
+            s.get("entity_id"): s
+            for s in states
+            if s.get("entity_id")
+        }
+
+        # Union: include registry entries even without a current state, plus
+        # state-backed entities that do not have a registry entry.
+        all_entity_ids = set(registry) | set(state_by_id)
+        result = []
+
+        for entity_id in all_entity_ids:
+            if not ENTITY_ID_RE.fullmatch(entity_id):
+                continue
+
+            reg = registry.get(entity_id, {})
+            device = devices.get(reg.get("device_id"), {})
+            area_id = reg.get("area_id") or device.get("area_id")
+            state = state_by_id.get(entity_id, {})
+            attrs = state.get("attributes", {})
+
+            name = (
+                attrs.get("friendly_name")
+                or reg.get("name")
+                or reg.get("original_name")
+                or entity_id
+            )
+
+            result.append(
+                {
+                    "entity_id": entity_id,
+                    "domain": entity_id.split(".", 1)[0],
+                    "name": name,
+                    "area_id": area_id,
+                    "area_name": areas.get(area_id, {}).get("name") if area_id else None,
+                    "device_id": reg.get("device_id"),
+                    "device_class": attrs.get("device_class"),
+                    "state_class": attrs.get("state_class"),
+                    "unit_of_measurement": attrs.get("unit_of_measurement"),
+                    "integration": reg.get("platform"),
+                    "manufacturer": device.get("manufacturer"),
+                    "model": device.get("model"),
+                }
+            )
+
+        result.sort(key=lambda item: item["entity_id"])
+        return {"count": len(result), "entities": result}
+    except Exception:
+        raise HTTPException(status_code=502, detail="Home Assistant inventory unavailable")
+
+
+@app.get("/api/allowlist")
+def get_allowlist(x_api_key: str = Header(default="")):
+    _check_api_key(x_api_key)
+    with ALLOWLIST_LOCK:
+        state = _load_allowlist()
+    return {
+        "version": state.get("version", 0),
+        "hash": state.get("hash"),
+        "updated_at": state.get("updated_at"),
+        "entities": state.get("entities", []),
+    }
+
+
+@app.put("/api/allowlist")
+def put_allowlist(
+    payload: AllowlistPayload,
+    x_api_key: str = Header(default=""),
+    x_admin_key: str = Header(default=""),
+):
+    _check_api_key(x_api_key)
+    _check_admin_key(x_admin_key)
+    entities = _validate_allowlist(payload)
+
+    with ALLOWLIST_LOCK:
+        current = _load_allowlist()
+        current_version = int(current.get("version", 0))
+        if payload.version <= current_version:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Version must be greater than stored version {current_version}",
+            )
+
+        saved_at = _utc_now()
+        new_state = {
+            "version": payload.version,
+            "hash": payload.hash,
+            "updated_at": saved_at,
+            "entities": entities,
+        }
+        try:
+            _save_allowlist(new_state)
+        except Exception:
+            raise HTTPException(status_code=500, detail="Could not save allowlist")
+
+    return {
+        "ok": True,
+        "version": payload.version,
+        "hash": payload.hash,
+        "count": len(entities),
+        "saved_at": saved_at,
+    }
