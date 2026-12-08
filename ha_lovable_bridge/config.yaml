@@ -1,5 +1,5 @@
 name: "HA Lovable Bridge"
-version: "1.2.0"
+version: "1.2.1"
 slug: "ha_lovable_bridge"
 description: "API for Lovable and Home Assistant"
 arch:
