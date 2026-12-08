@@ -4,9 +4,11 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 
 ## Version
 
-1.3.0
+1.4.0
 
 ## Features in this version
+
+- `GET /api/energy/consumption` returns read-approved SaveEye daily and month-to-date energy consumption from cumulative-energy statistics. Daily values use five-minute statistics; month-to-date values use hourly long-term statistics. If the sensor was added after the calendar period began, the response marks the value as partial and includes its coverage start. Read-only and requires `X-API-Key` plus allowlist approval.
 
 - `GET /api/energy/history?days=1|7|30` returns Home Assistant Recorder statistics for the approved SaveEye total active-power sensor only. It returns five-minute averages for 1- and 7-day views and hourly averages for the 30-day view. Requires `X-API-Key` and read approval in the stored allowlist. It is read-only.
 
