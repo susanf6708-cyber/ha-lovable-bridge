@@ -8,6 +8,7 @@ import tempfile
 import threading
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,7 @@ API_KEY = OPTIONS.get("api_key", "")
 ADMIN_KEY = OPTIONS.get("admin_key", "")
 TEMPERATURE_ENTITY_ID = OPTIONS.get("temperature_entity_id", "").strip()
 SAVE_EYE_POWER_ENTITY_ID = "sensor.saveeye_active_consumption_all_lines"
+SAVE_EYE_ENERGY_ENTITY_ID = "sensor.saveeye_active_cumulative_energy_consumption_all_lines"
 
 COMMANDS_BY_DOMAIN = {
     "light": {"turn_on", "turn_off", "toggle", "brightness"},
@@ -244,6 +246,112 @@ async def _registry_data() -> tuple[list[dict[str, Any]], list[dict[str, Any]], 
         _ha_ws_command({"type": "config/area_registry/list"}, 3),
     )
     return entity_registry or [], device_registry or [], area_registry or []
+
+
+def _energy_period_usage(rows: list[dict[str, Any]], period_start: datetime) -> dict[str, Any]:
+    """Calculate consumption from the cumulative statistics sum (native Wh)."""
+    boundary_ms = int(period_start.timestamp() * 1000)
+    valid = [
+        row for row in rows
+        if isinstance(row, dict)
+        and isinstance(row.get("start"), (int, float))
+        and isinstance(row.get("sum"), (int, float))
+    ]
+    valid.sort(key=lambda row: row["start"])
+    before = [row for row in valid if row["start"] < boundary_ms]
+    during = [row for row in valid if row["start"] >= boundary_ms]
+    if not during:
+        return {
+            "kwh": None,
+            "complete": bool(before),
+            "coverage_start": None,
+        }
+
+    latest = during[-1]
+    if before:
+        baseline_sum = float(before[-1]["sum"])
+        coverage_start = period_start.isoformat()
+        complete = True
+    else:
+        # The meter began recording after this calendar period had started.
+        # HA's statistics sum starts at zero when statistics are first compiled.
+        baseline_sum = 0.0
+        coverage_start = datetime.fromtimestamp(
+            during[0]["start"] / 1000, tz=timezone.utc
+        ).isoformat()
+        complete = False
+
+    used_wh = max(0.0, float(latest["sum"]) - baseline_sum)
+    return {
+        "kwh": round(used_wh / 1000.0, 3),
+        "complete": complete,
+        "coverage_start": coverage_start,
+    }
+
+
+@app.get("/api/energy/consumption")
+async def get_energy_consumption(x_api_key: str = Header(default="")):
+    """Return read-approved SaveEye daily and month-to-date energy consumption."""
+    _check_api_key(x_api_key)
+    if SAVE_EYE_ENERGY_ENTITY_ID not in _allowed_read_entity_ids():
+        raise HTTPException(status_code=403, detail="SaveEye cumulative energy sensor is not approved for reading")
+
+    local_now = datetime.now(ZoneInfo("Europe/Stockholm"))
+    today_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    month_start = local_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+    try:
+        # Five-minute data gives a responsive daily figure. Hourly long-term
+        # statistics are retained indefinitely and support the month-to-date figure.
+        today_start_query = today_start - timedelta(minutes=10)
+        month_start_query = month_start - timedelta(hours=2)
+        today_result, month_result = await asyncio.gather(
+            _ha_ws_command(
+                {
+                    "type": "recorder/statistics_during_period",
+                    "start_time": today_start_query.isoformat(),
+                    "end_time": local_now.isoformat(),
+                    "statistic_ids": [SAVE_EYE_ENERGY_ENTITY_ID],
+                    "period": "5minute",
+                    "types": ["sum", "state"],
+                },
+                5,
+            ),
+            _ha_ws_command(
+                {
+                    "type": "recorder/statistics_during_period",
+                    "start_time": month_start_query.isoformat(),
+                    "end_time": local_now.isoformat(),
+                    "statistic_ids": [SAVE_EYE_ENERGY_ENTITY_ID],
+                    "period": "hour",
+                    "types": ["sum", "state"],
+                },
+                6,
+            ),
+        )
+
+        today_rows = today_result.get(SAVE_EYE_ENERGY_ENTITY_ID, []) if isinstance(today_result, dict) else []
+        month_rows = month_result.get(SAVE_EYE_ENERGY_ENTITY_ID, []) if isinstance(month_result, dict) else []
+        latest_rows = [
+            row for row in (today_rows + month_rows)
+            if isinstance(row, dict) and isinstance(row.get("start"), (int, float))
+        ]
+        latest_start = max((row["start"] for row in latest_rows), default=None)
+
+        return {
+            "entity_id": SAVE_EYE_ENERGY_ENTITY_ID,
+            "unit": "Wh",
+            "today": _energy_period_usage(today_rows, today_start),
+            "month": _energy_period_usage(month_rows, month_start),
+            "updated_at": (
+                datetime.fromtimestamp(latest_start / 1000, tz=timezone.utc).isoformat()
+                if latest_start is not None else None
+            ),
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Home Assistant energy consumption statistics unavailable")
 
 
 @app.get("/api/energy/history")
