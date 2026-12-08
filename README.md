@@ -4,9 +4,12 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 
 ## Version
 
-1.2.1
+1.3.0
 
 ## Features in this version
+
+- `GET /api/energy/history?days=1|7|30` returns Home Assistant Recorder statistics for the approved SaveEye total active-power sensor only. It returns five-minute averages for 1- and 7-day views and hourly averages for the 30-day view. Requires `X-API-Key` and read approval in the stored allowlist. It is read-only.
+
 
 - `GET /api/security` returns read-approved Verisure alarm, lock, and binary-sensor states only. It is read-only and excludes entity data from other integrations.
 
