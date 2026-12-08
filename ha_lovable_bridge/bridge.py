@@ -7,7 +7,7 @@ import secrets
 import tempfile
 import threading
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +30,7 @@ with open("/data/options.json", encoding="utf-8") as f:
 API_KEY = OPTIONS.get("api_key", "")
 ADMIN_KEY = OPTIONS.get("admin_key", "")
 TEMPERATURE_ENTITY_ID = OPTIONS.get("temperature_entity_id", "").strip()
+SAVE_EYE_POWER_ENTITY_ID = "sensor.saveeye_active_consumption_all_lines"
 
 COMMANDS_BY_DOMAIN = {
     "light": {"turn_on", "turn_off", "toggle", "brightness"},
@@ -232,7 +233,7 @@ async def _ha_ws_command(payload: dict[str, Any], request_id: int) -> Any:
             if message.get("id") != request_id:
                 continue
             if not message.get("success"):
-                raise RuntimeError("Home Assistant registry request failed")
+                raise RuntimeError("Home Assistant WebSocket command failed")
             return message.get("result")
 
 
@@ -243,6 +244,63 @@ async def _registry_data() -> tuple[list[dict[str, Any]], list[dict[str, Any]], 
         _ha_ws_command({"type": "config/area_registry/list"}, 3),
     )
     return entity_registry or [], device_registry or [], area_registry or []
+
+
+@app.get("/api/energy/history")
+async def get_energy_history(days: int = 1, x_api_key: str = Header(default="")):
+    """Return read-approved SaveEye power statistics. Read-only."""
+    _check_api_key(x_api_key)
+
+    if days not in {1, 7, 30}:
+        raise HTTPException(status_code=400, detail="days must be one of: 1, 7, 30")
+    if SAVE_EYE_POWER_ENTITY_ID not in _allowed_read_entity_ids():
+        raise HTTPException(status_code=403, detail="SaveEye power sensor is not approved for reading")
+
+    now = datetime.now(timezone.utc)
+    start_time = (now - timedelta(days=days)).isoformat()
+    end_time = now.isoformat()
+    period = "hour" if days == 30 else "5minute"
+
+    try:
+        result = await _ha_ws_command(
+            {
+                "type": "recorder/statistics_during_period",
+                "start_time": start_time,
+                "end_time": end_time,
+                "statistic_ids": [SAVE_EYE_POWER_ENTITY_ID],
+                "period": period,
+                "types": ["mean", "min", "max"],
+            },
+            4,
+        )
+        rows = result.get(SAVE_EYE_POWER_ENTITY_ID, []) if isinstance(result, dict) else []
+        statistics = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            start = row.get("start")
+            mean = row.get("mean")
+            if not isinstance(start, (int, float)) or not isinstance(mean, (int, float)):
+                continue
+            item = {"start": int(start), "mean": float(mean)}
+            for key in ("min", "max"):
+                value = row.get(key)
+                if isinstance(value, (int, float)):
+                    item[key] = float(value)
+            statistics.append(item)
+
+        return {
+            "entity_id": SAVE_EYE_POWER_ENTITY_ID,
+            "unit": "W",
+            "days": days,
+            "period": period,
+            "count": len(statistics),
+            "statistics": statistics,
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Home Assistant energy statistics unavailable")
 
 
 @app.get("/api/temperature")
