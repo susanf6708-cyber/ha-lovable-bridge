@@ -433,11 +433,22 @@ def get_temperature(x_api_key: str = Header(default="")):
 
 
 @app.get("/api/sensors")
-def get_sensors(x_api_key: str = Header(default="")):
+async def get_sensors(x_api_key: str = Header(default="")):
+    """Return read-approved sensor states with readable Home Assistant area names."""
     _check_api_key(x_api_key)
     allowed_ids = _allowed_read_entity_ids()
     try:
-        data = _ha_rest_get("/api/states")
+        (entity_registry, device_registry, area_registry), data = await asyncio.gather(
+            _registry_data(),
+            asyncio.to_thread(_ha_rest_get, "/api/states"),
+        )
+        registry = {
+            item.get("entity_id"): item
+            for item in entity_registry
+            if item.get("entity_id")
+        }
+        devices = {item.get("id"): item for item in device_registry}
+        areas = {item.get("area_id"): item for item in area_registry}
         sensors = []
         for entity in data:
             entity_id = entity.get("entity_id", "")
@@ -445,7 +456,13 @@ def get_sensors(x_api_key: str = Header(default="")):
                 continue
             if entity_id not in allowed_ids:
                 continue
+
             attributes = entity.get("attributes", {})
+            entity_config = registry.get(entity_id, {})
+            device = devices.get(entity_config.get("device_id"), {})
+            area_id = entity_config.get("area_id") or device.get("area_id")
+            area_name = areas.get(area_id, {}).get("name") if area_id else None
+
             sensors.append(
                 {
                     "entity_id": entity_id,
@@ -454,14 +471,18 @@ def get_sensors(x_api_key: str = Header(default="")):
                     "unit": attributes.get("unit_of_measurement"),
                     "device_class": attributes.get("device_class"),
                     "state_class": attributes.get("state_class"),
+                    "area_id": area_id,
+                    "area_name": area_name,
                     "last_changed": entity.get("last_changed"),
                     "last_updated": entity.get("last_updated"),
                 }
             )
         sensors.sort(key=lambda sensor: sensor["entity_id"])
         return {"count": len(sensors), "sensors": sensors}
+    except HTTPException:
+        raise
     except Exception:
-        raise HTTPException(status_code=502, detail="Home Assistant unavailable")
+        raise HTTPException(status_code=502, detail="Home Assistant sensor states unavailable")
 
 
 
