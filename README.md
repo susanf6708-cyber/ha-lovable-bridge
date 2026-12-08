@@ -4,7 +4,7 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 
 ## Version
 
-1.4.0
+1.4.1
 
 ## Features in this version
 
@@ -18,7 +18,7 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 - `GET /api/inventory/entities` returns entity inventory metadata from Home Assistant's entity, device, and area registries, combined with current entity IDs. It does not return live state values.
 - `GET /api/allowlist` returns the stored read/control permissions list. Requires `X-API-Key`.
 - `PUT /api/allowlist` stores a versioned allowlist after validating its SHA-256 hash and permitted commands. Requires both `X-API-Key` and `X-Admin-Key`.
-- `GET /api/sensors` returns sensor and binary-sensor state only for entities approved for reading in the stored allowlist. Requires `X-API-Key`.
+- `GET /api/sensors` returns sensor and binary-sensor states only for entities approved for reading in the stored allowlist, including the readable Home Assistant area name resolved from the entity or its device assignment. Requires `X-API-Key`.
 - `GET /api/entities` returns the current state of read-approved light and switch entities only, including area, last update, and brightness when available. It is read-only and does not call Home Assistant services.
 - `GET /api/temperature` returns one configured temperature entity only when it is approved for reading in the allowlist. Requires `X-API-Key`.
 
