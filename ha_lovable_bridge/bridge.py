@@ -381,6 +381,80 @@ async def get_readable_lights_and_switches(x_api_key: str = Header(default="")):
         raise HTTPException(status_code=502, detail="Home Assistant entity states unavailable")
 
 
+
+
+@app.get("/api/security")
+async def get_security_status(x_api_key: str = Header(default="")):
+    """Return read-approved Verisure alarm, lock, and opening sensor states. Read-only."""
+    _check_api_key(x_api_key)
+
+    allowed_ids = _allowed_read_entity_ids()
+    try:
+        entity_registry, device_registry, area_registry = await _registry_data()
+        states = await asyncio.to_thread(_ha_rest_get, "/api/states")
+
+        registry = {
+            item.get("entity_id"): item
+            for item in entity_registry
+            if item.get("entity_id")
+        }
+        devices = {item.get("id"): item for item in device_registry}
+        areas = {item.get("area_id"): item for item in area_registry}
+        state_by_id = {
+            item.get("entity_id"): item
+            for item in states
+            if item.get("entity_id")
+        }
+
+        # Keep this endpoint scoped to Verisure entities; the app's allowlist
+        # and dashboard registry provide the two additional read permissions.
+        target_ids = []
+        for entity_id in allowed_ids:
+            domain = entity_id.split(".", 1)[0]
+            entity_config = registry.get(entity_id, {})
+            if (
+                domain in {"alarm_control_panel", "lock", "binary_sensor"}
+                and entity_config.get("platform") == "verisure"
+            ):
+                target_ids.append(entity_id)
+
+        entities = []
+        for entity_id in sorted(target_ids):
+            domain = entity_id.split(".", 1)[0]
+            state_data = state_by_id.get(entity_id, {})
+            attributes = state_data.get("attributes") or {}
+            entity_config = registry.get(entity_id, {})
+            device = devices.get(entity_config.get("device_id"), {})
+            area_id = entity_config.get("area_id") or device.get("area_id")
+
+            entities.append(
+                {
+                    "entity_id": entity_id,
+                    "domain": domain,
+                    "name": (
+                        attributes.get("friendly_name")
+                        or entity_config.get("name")
+                        or entity_config.get("original_name")
+                        or entity_id
+                    ),
+                    "state": state_data.get("state", "unavailable"),
+                    "area_id": area_id,
+                    "area_name": areas.get(area_id, {}).get("name") if area_id else None,
+                    "device_class": attributes.get("device_class") or entity_config.get("device_class"),
+                    "method": attributes.get("method") if isinstance(attributes.get("method"), str) else None,
+                    "changed_by": attributes.get("changed_by") if isinstance(attributes.get("changed_by"), str) else None,
+                    "last_changed": state_data.get("last_changed"),
+                    "last_updated": state_data.get("last_updated"),
+                }
+            )
+
+        return {"count": len(entities), "entities": entities}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Home Assistant security states unavailable")
+
+
 @app.get("/api/inventory/entities")
 async def get_inventory_entities(x_api_key: str = Header(default="")):
     _check_api_key(x_api_key)
