@@ -298,6 +298,89 @@ def get_sensors(x_api_key: str = Header(default="")):
         raise HTTPException(status_code=502, detail="Home Assistant unavailable")
 
 
+
+
+@app.get("/api/entities")
+async def get_readable_lights_and_switches(x_api_key: str = Header(default="")):
+    """Return read-approved light and switch states. This endpoint is read-only."""
+    _check_api_key(x_api_key)
+
+    allowed_ids = _allowed_read_entity_ids()
+    target_ids = {
+        entity_id
+        for entity_id in allowed_ids
+        if entity_id.split(".", 1)[0] in {"light", "switch"}
+    }
+    if not target_ids:
+        return {"count": 0, "entities": []}
+
+    try:
+        entity_registry, device_registry, area_registry = await _registry_data()
+        states = await asyncio.to_thread(_ha_rest_get, "/api/states")
+
+        registry = {
+            item.get("entity_id"): item
+            for item in entity_registry
+            if item.get("entity_id")
+        }
+        devices = {item.get("id"): item for item in device_registry}
+        areas = {item.get("area_id"): item for item in area_registry}
+        state_by_id = {
+            item.get("entity_id"): item
+            for item in states
+            if item.get("entity_id")
+        }
+
+        entities = []
+        for entity_id in sorted(target_ids):
+            domain = entity_id.split(".", 1)[0]
+            state_data = state_by_id.get(entity_id, {})
+            attributes = state_data.get("attributes") or {}
+            entity_config = registry.get(entity_id, {})
+            device = devices.get(entity_config.get("device_id"), {})
+            area_id = entity_config.get("area_id") or device.get("area_id")
+            brightness = attributes.get("brightness")
+            if type(brightness) is not int or not 0 <= brightness <= 255:
+                brightness = None
+
+            supported_modes = attributes.get("supported_color_modes")
+            if not isinstance(supported_modes, list):
+                supported_modes = []
+            else:
+                supported_modes = [mode for mode in supported_modes if isinstance(mode, str)]
+
+            entities.append(
+                {
+                    "entity_id": entity_id,
+                    "domain": domain,
+                    "name": (
+                        attributes.get("friendly_name")
+                        or entity_config.get("name")
+                        or entity_config.get("original_name")
+                        or entity_id
+                    ),
+                    "state": state_data.get("state", "unavailable"),
+                    "area_id": area_id,
+                    "area_name": areas.get(area_id, {}).get("name") if area_id else None,
+                    "device_class": attributes.get("device_class") or entity_config.get("device_class"),
+                    "icon": attributes.get("icon"),
+                    "unit": attributes.get("unit_of_measurement"),
+                    "brightness": brightness,
+                    "brightness_pct": round(brightness * 100 / 255) if brightness is not None else None,
+                    "color_mode": attributes.get("color_mode") if isinstance(attributes.get("color_mode"), str) else None,
+                    "supported_color_modes": supported_modes,
+                    "last_changed": state_data.get("last_changed"),
+                    "last_updated": state_data.get("last_updated"),
+                }
+            )
+
+        return {"count": len(entities), "entities": entities}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Home Assistant entity states unavailable")
+
+
 @app.get("/api/inventory/entities")
 async def get_inventory_entities(x_api_key: str = Header(default="")):
     _check_api_key(x_api_key)
