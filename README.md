@@ -4,9 +4,11 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 
 ## Version
 
-1.2.0
+1.2.1
 
 ## Features in this version
+
+- `GET /api/security` returns read-approved Verisure alarm, lock, and binary-sensor states only. It is read-only and excludes entity data from other integrations.
 
 - `GET /api/inventory/entities` returns entity inventory metadata from Home Assistant's entity, device, and area registries, combined with current entity IDs. It does not return live state values.
 - `GET /api/allowlist` returns the stored read/control permissions list. Requires `X-API-Key`.
