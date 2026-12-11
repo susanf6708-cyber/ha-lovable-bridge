@@ -35,7 +35,7 @@ SAVE_EYE_POWER_ENTITY_ID = "sensor.saveeye_active_consumption_all_lines"
 SAVE_EYE_ENERGY_ENTITY_ID = "sensor.saveeye_active_cumulative_energy_consumption_all_lines"
 
 COMMANDS_BY_DOMAIN = {
-    "light": {"turn_on", "turn_off", "toggle", "brightness"},
+    "light": {"turn_on", "turn_off", "toggle", "brightness", "color_temp", "color"},
     "switch": {"turn_on", "turn_off", "toggle"},
     "fan": {"turn_on", "turn_off", "toggle"},
     "cover": {"open", "close", "stop"},
@@ -790,3 +790,10 @@ def put_allowlist(
         "count": len(entities),
         "saved_at": saved_at,
     }
+
+# B2.1: separate command module; all existing read endpoints remain unchanged.
+from light_control import install_light_control
+install_light_control(
+    app, _check_api_key, _check_admin_key, _load_allowlist, ALLOWLIST_LOCK,
+    lambda: _ha_rest_get("/api/states"), _registry_data,
+)
