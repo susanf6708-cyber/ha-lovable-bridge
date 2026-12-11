@@ -46,7 +46,7 @@ def parse_matter_light_unique_id(unique_id):
     if not match: return None
     endpoint = int(match["endpoint"])
     bridged = int(match["bridged"]) if match["bridged"] else None
-    if endpoint > MAX_ENDPOINT or (bridged is not None and bridged > MAX_ENDPOINT): return None
+    if endpoint > MAX_ENDPOINT or (bridged is not None and (bridged > MAX_ENDPOINT or bridged != endpoint)): return None
     return {"device_id": match["device"], "endpoint": endpoint, "key": match["key"]}
 
 
