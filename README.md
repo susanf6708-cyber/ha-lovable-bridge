@@ -26,7 +26,7 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 - `GET /api/entities` returns the current state of read-approved light and switch entities only, including area, last update, and brightness when available. It is read-only and does not call Home Assistant services.
 - `GET /api/temperature` returns one configured temperature entity only when it is approved for reading in the allowlist. Requires `X-API-Key`.
 
-This release does **not** implement Home Assistant service calls or device-control endpoints. The `control` and `commands` fields are validated and stored for future use, but do not cause devices to be controlled by this bridge.
+B2.1 implements the opt-in Home Assistant light command endpoints described above. All other `control` permissions remain inert unless a specific endpoint implements them; this bridge does not expose a generic Home Assistant service proxy.
 
 ## Configuration
 
