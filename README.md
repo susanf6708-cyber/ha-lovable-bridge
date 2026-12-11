@@ -4,9 +4,13 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 
 ## Version
 
-1.4.1
+1.5.0
 
 ## Features in this version
+
+- B2.1 adds opt-in light command endpoints with short-lived signed, single-use plans. Commands are limited to allowlisted Matter light entities and verified direct light-group members. The appserver must separately authorize the real admin role; bridge API/admin keys alone do not authorize a user.
+- Light commands support on/off, brightness, color temperature and color where the entity capabilities allow it. Plans are revalidated at execution, replay protection is persistent under `/data`, and uncertain transport outcomes are never retried automatically.
+- Light control is disabled in the appserver by default and requires explicit `HA_LIGHT_CONTROL_ENABLED=true`. Installing this bridge version alone does not activate dashboard controls.
 
 - `GET /api/energy/consumption` returns read-approved SaveEye daily and month-to-date energy consumption from cumulative-energy statistics. Daily values use five-minute statistics; month-to-date values use hourly long-term statistics. If the sensor was added after the calendar period began, the response marks the value as partial and includes its coverage start. Read-only and requires `X-API-Key` plus allowlist approval.
 
@@ -22,7 +26,7 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 - `GET /api/entities` returns the current state of read-approved light and switch entities only, including area, last update, and brightness when available. It is read-only and does not call Home Assistant services.
 - `GET /api/temperature` returns one configured temperature entity only when it is approved for reading in the allowlist. Requires `X-API-Key`.
 
-This release does **not** implement Home Assistant service calls or device-control endpoints. The `control` and `commands` fields are validated and stored for future use, but do not cause devices to be controlled by this bridge.
+B2.1 implements the opt-in Home Assistant light command endpoints described above. All other `control` permissions remain inert unless a specific endpoint implements them; this bridge does not expose a generic Home Assistant service proxy.
 
 ## Configuration
 
