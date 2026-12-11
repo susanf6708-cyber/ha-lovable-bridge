@@ -487,6 +487,15 @@ async def get_sensors(x_api_key: str = Header(default="")):
 
 
 
+def _kelvin(value: Any) -> int | None:
+    """Return a plausible Kelvin integer, otherwise None (never raises)."""
+    if type(value) is int and 1000 <= value <= 20000:
+        return value
+    if type(value) is float and value.is_integer() and 1000 <= value <= 20000:
+        return int(value)
+    return None
+
+
 @app.get("/api/entities")
 async def get_readable_lights_and_switches(x_api_key: str = Header(default="")):
     """Return read-approved light and switch states. This endpoint is read-only."""
@@ -536,6 +545,24 @@ async def get_readable_lights_and_switches(x_api_key: str = Header(default="")):
             else:
                 supported_modes = [mode for mode in supported_modes if isinstance(mode, str)]
 
+            members_raw = attributes.get("entity_id")
+            is_group = domain == "light" and isinstance(members_raw, list)
+            group_members = (
+                sorted(
+                    {
+                        member
+                        for member in members_raw
+                        if isinstance(member, str)
+                        and member.startswith("light.")
+                        and member != entity_id
+                        and member in allowed_ids
+                    }
+                )
+                if is_group
+                else []
+            )
+            is_light = domain == "light"
+
             entities.append(
                 {
                     "entity_id": entity_id,
@@ -556,6 +583,11 @@ async def get_readable_lights_and_switches(x_api_key: str = Header(default="")):
                     "brightness_pct": round(brightness * 100 / 255) if brightness is not None else None,
                     "color_mode": attributes.get("color_mode") if isinstance(attributes.get("color_mode"), str) else None,
                     "supported_color_modes": supported_modes,
+                    "color_temp_kelvin": _kelvin(attributes.get("color_temp_kelvin")) if is_light else None,
+                    "min_color_temp_kelvin": _kelvin(attributes.get("min_color_temp_kelvin")) if is_light else None,
+                    "max_color_temp_kelvin": _kelvin(attributes.get("max_color_temp_kelvin")) if is_light else None,
+                    "is_group": is_group,
+                    "group_members": group_members,
                     "last_changed": state_data.get("last_changed"),
                     "last_updated": state_data.get("last_updated"),
                 }
