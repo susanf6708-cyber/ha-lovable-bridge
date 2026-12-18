@@ -33,6 +33,9 @@ def variants():
     r, d = base(); d[0]["identifiers"] = [["matter", "deviceid_" + DEV.replace("11", "99")]]; yield "wrong_device", r, d
     r, d = base(); d[0]["identifiers"] = [["matter", "deviceid_" + DEV + "-2"]]; yield "wrong_endpoint", r, d
     r, d = base(); d[0]["identifiers"] = [["matter", "deviceid_" + DEV + "-1"]]; yield "child_endpoint_ok", r, d
+    bridged = DEV.replace("-MatterNodeDevice", "-3")
+    r, d = base(); r[0]["unique_id"] = bridged + "-3-MatterLight-6-0"; d[0]["identifiers"] = [["matter", "deviceid_" + bridged]]; yield "bridged_endpoint_ok", r, d
+    r, d = base(); r[0]["unique_id"] = bridged + "-4-MatterLight-6-0"; d[0]["identifiers"] = [["matter", "deviceid_" + bridged]]; yield "bridged_endpoint_mismatch", r, d
     r, d = base(); r.append(dict(r[0], entity_id="light.dup")); yield "duplicate_uid", r, d
     r, d = base(); r = r[1:]; yield "no_entry", r, d
     # Duplicate or conflicting registry entries: always denied, never first/last wins.
@@ -52,7 +55,7 @@ def variants():
 
 class Diagnosis(unittest.TestCase):
     def test_same_rule_as_control_path(self):
-        expected = {"ok": True, "child_endpoint_ok": True}
+        expected = {"ok": True, "child_endpoint_ok": True, "bridged_endpoint_ok": True}
         for name, reg, dev in variants():
             with self.subTest(name):
                 out = matter_diagnosis("light.a", reg, dev)
@@ -93,6 +96,20 @@ class Diagnosis(unittest.TestCase):
     def test_endpoint_not_guessed(self):
         r, d = base(); r[0]["unique_id"] = "legacy-123"
         self.assertIsNone(matter_diagnosis("light.a", r, d)["parsed"])
+    def test_bridged_endpoint_check(self):
+        for name, reg, dev in variants():
+            if name not in ("ok", "bridged_endpoint_ok", "bridged_endpoint_mismatch"):
+                continue
+            with self.subTest(name):
+                out = matter_diagnosis("light.a", reg, dev)
+                self.assertEqual(out["checks"]["bridged_endpoint_matches"], name != "bridged_endpoint_mismatch")
+                self.assertEqual(out["verified"], name != "bridged_endpoint_mismatch")
+        for bad in (None, "", "legacy-123", DEV + "-65535-MatterLight-6-0"):
+            r, d = base(); r[0]["unique_id"] = bad
+            with self.subTest(bad=bad):
+                out = matter_diagnosis("light.a", r, d)
+                self.assertFalse(out["checks"]["bridged_endpoint_matches"])
+                self.assertFalse(out["verified"])
 
 class Endpoint(unittest.TestCase):
     def setUp(self):

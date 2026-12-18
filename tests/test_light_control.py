@@ -132,6 +132,11 @@ class MatterIdentity(Fixture):
         dev = f"{FABRIC}-0000000000000011-4"
         self.registry[0]["unique_id"] = dev + "-4-MatterLight-6-0"; self.devices[0]["identifiers"] = [["matter", "deviceid_" + dev]]
         self.assertEqual(self.execute(self.plan())["status"], "dispatched")
+    def test_bridged_device_endpoint_must_match_entity_endpoint(self):
+        dev = f"{FABRIC}-0000000000000011-3"
+        self.registry[0]["unique_id"] = dev + "-4-MatterLight-6-0"
+        self.devices[0]["identifiers"] = [["matter", "deviceid_" + dev]]
+        self.assert_denied()
     def test_child_device_for_same_endpoint_allowed(self):
         self.registry[0]["unique_id"] = DEV["light.a"] + "-2-MatterLight-6-0"; self.devices[0]["identifiers"] = [["matter", "deviceid_" + DEV["light.a"] + "-2"]]
         self.assertEqual(self.execute(self.plan())["status"], "dispatched")

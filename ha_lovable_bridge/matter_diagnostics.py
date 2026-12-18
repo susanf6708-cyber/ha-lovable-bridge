@@ -37,6 +37,10 @@ def matter_diagnosis(entity_id, entity_registry, device_registry):
         "device_linked": isinstance(device, dict),
         "unique_id_present": unique_id is not None,
         "unique_id_format_valid": parsed is not None,
+        # The strict parser succeeds only for a native device (no bridged endpoint)
+        # or a bridged device whose device and entity endpoints match. Missing or
+        # malformed values fail closed instead of being guessed.
+        "bridged_endpoint_matches": parsed is not None,
         "unique_id_unique": unique_id is not None and sum(
             1 for o in all_entries if o.get("platform") == "matter" and o.get("unique_id") == unique_id) == 1,
         "identifiers_well_formed": well_formed,
