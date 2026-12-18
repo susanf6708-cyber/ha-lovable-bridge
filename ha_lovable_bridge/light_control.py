@@ -50,6 +50,24 @@ def parse_matter_light_unique_id(unique_id):
     return {"device_id": match["device"], "endpoint": endpoint, "key": match["key"]}
 
 
+def unique_registry_index(items, key):
+    """Index registry items by key. A key that occurs more than once, even in identical
+    copies, is left out of the index so every lookup for it fails closed. Items whose key is missing,
+    empty or not a string are ignored and can never identify anything. Returns (index, duplicate keys)."""
+    if not isinstance(items, (list, tuple)): return {}, set()
+    dicts = [item for item in items if isinstance(item, dict) and isinstance(item.get(key), str) and item.get(key)]
+    counts = {}
+    for item in dicts: counts[item.get(key)] = counts.get(item.get(key), 0) + 1
+    return {item.get(key): item for item in dicts if counts[item.get(key)] == 1}, {k for k, n in counts.items() if n > 1}
+
+
+def registry_well_formed(items, key):
+    """True only for a list whose every item is a dict with a non-empty string key.
+    Any malformed item makes the whole registry ambiguous, so identity checks fail closed."""
+    return isinstance(items, (list, tuple)) and all(
+        isinstance(item, dict) and isinstance(item.get(key), str) and item.get(key) for item in items)
+
+
 def matter_identity_verified(entry, device, entries):
     """True only when the entity's unique_id provably belongs to its linked Matter device and endpoint."""
     if not isinstance(entry, dict) or not isinstance(device, dict): return False
@@ -57,7 +75,9 @@ def matter_identity_verified(entry, device, entries):
     identity = parse_matter_light_unique_id(entry.get("unique_id"))
     if identity is None: return False
     # The same Matter identity must not be registered twice (inconsistent registry).
-    if sum(1 for other in entries.values() if other.get("platform") == "matter" and other.get("unique_id") == entry["unique_id"]) != 1: return False
+    # `entries` is the complete registry list (or a dict); duplicates hidden by an index must still count.
+    others = entries.values() if isinstance(entries, dict) else entries
+    if sum(1 for other in others if isinstance(other, dict) and other.get("platform") == "matter" and other.get("unique_id") == entry["unique_id"]) != 1: return False
     identifiers = device.get("identifiers")
     if not isinstance(identifiers, (list, tuple)): return False
     device_ids = []
@@ -254,8 +274,11 @@ class LightController:
     def context(self, target, command, registry, policy, devices):
         if not LIGHT_ID.fullmatch(target): fail(422, "Invalid light target")
         states = {s.get("entity_id"): s for s in self.read_states() if isinstance(s, dict)}
-        entries = {e.get("entity_id"): e for e in registry if isinstance(e, dict)}
-        device_by_id = {d.get("id"): d for d in devices if isinstance(d, dict)}
+        if not registry_well_formed(registry, "entity_id") or not registry_well_formed(devices, "id"):
+            fail(409, "Light target cannot be verified")
+        all_entries = [e for e in registry if isinstance(e, dict)]
+        entries, _ = unique_registry_index(all_entries, "entity_id")
+        device_by_id, _ = unique_registry_index(devices, "id")
         approved = {p.get("entity_id"): p for p in policy.get("entities", []) if isinstance(p, dict)}
         requested = command["command"]
         parameters = command["parameters"]
@@ -287,7 +310,7 @@ class LightController:
             entry = entries[leaf]
             device = device_by_id.get(entry.get("device_id"), {})
             identifiers = device.get("identifiers", [])
-            if not matter_identity_verified(entry, device, entries):
+            if not matter_identity_verified(entry, device, all_entries):
                 fail(409, "Individual light identity cannot be verified")
             raw_modes = attributes.get("supported_color_modes", [])
             if not isinstance(raw_modes, list) or any(not isinstance(m, str) for m in raw_modes): fail(422, "Invalid light capabilities")

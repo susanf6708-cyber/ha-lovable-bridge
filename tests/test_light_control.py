@@ -175,6 +175,52 @@ class MatterIdentity(Fixture):
     def test_duplicate_unique_id_in_registry(self):
         self.registry[1]["unique_id"] = UID["light.a"]; self.devices[1]["identifiers"] = [["matter", "deviceid_" + DEV["light.a"]]]
         self.deny(lambda: self.plan(), 409); self.deny(lambda: self.plan("light.b"), 409)
+    # Duplicate or conflicting registry entries: denied, never first/last wins.
+    def test_duplicate_entity_bad_first(self):
+        self.registry.insert(0, dict(self.registry[0], unique_id="legacy-1")); self.deny(lambda: self.plan(), 409)
+    def test_duplicate_entity_bad_last(self):
+        self.registry.append(dict(self.registry[0], unique_id="legacy-1")); self.deny(lambda: self.plan(), 409)
+    def test_duplicate_entity_other_device_first(self):
+        self.registry.insert(0, dict(self.registry[0], device_id="dev-light.b")); self.deny(lambda: self.plan(), 409)
+    def test_duplicate_entity_identical(self):
+        self.registry.append(dict(self.registry[0])); self.deny(lambda: self.plan(), 409)
+    def test_duplicate_device_bad_first(self):
+        self.devices.insert(0, {"id": "dev-light.a", "identifiers": [["matter", "deviceid_" + DEV["light.b"]]]}); self.deny(lambda: self.plan(), 409)
+    def test_duplicate_device_bad_last(self):
+        self.devices.append({"id": "dev-light.a", "identifiers": [["matter", "deviceid_" + DEV["light.b"]]]}); self.deny(lambda: self.plan(), 409)
+    def test_duplicate_device_identical(self):
+        self.devices.append(copy.deepcopy(self.devices[0])); self.deny(lambda: self.plan(), 409)
+    def test_unique_id_hidden_in_duplicated_other_entity(self):
+        self.registry += [dict(self.registry[1], unique_id=UID["light.a"]), dict(self.registry[1], unique_id=UID["light.a"])]
+        self.deny(lambda: self.plan(), 409)
+    def test_duplicate_group_member_denies_group(self):
+        self.registry.append(dict(self.registry[1])); self.deny(lambda: self.plan("light.group"), 409)
+    def test_duplicate_appears_before_execute(self):
+        p = self.plan(); self.registry.append(dict(self.registry[0])); self.deny(lambda: self.execute(p), 409)
+    # Non-string or missing registry keys never identify an entity or device.
+    def test_entity_id_list_or_dict_key_cannot_identify(self):
+        for bad in (["light.a"], {"light.a": 1}, None, ""):
+            with self.subTest(repr(bad)):
+                self.tearDown(); self.setUp(); self.registry[0]["entity_id"] = bad; self.deny(lambda: self.plan(), 409)
+    def test_device_id_list_or_dict_key_cannot_identify(self):
+        for bad in (["dev-light.a"], {"dev-light.a": 1}, None, ""):
+            with self.subTest(repr(bad)):
+                self.tearDown(); self.setUp(); self.devices[0]["id"] = bad; self.deny(lambda: self.plan(), 409)
+    def test_malformed_registry_denied(self):
+        for registry, devices in ((None, []), ("abc", []), ([], None), ({"light.a": {}}, {"dev-light.a": {}})):
+            with self.subTest(repr(registry)):
+                async def broken(r=registry, d=devices): return r, d, []
+                self.controller.read_registry = broken; self.deny(lambda: self.plan())
+    # A valid entity/device next to malformed registry items: the registry is ambiguous, deny.
+    def test_mixed_registry_with_malformed_items_denied(self):
+        cases = {"string_in_entities": (["junk"], []), "entity_without_id": ([{"platform": "matter"}], []),
+                 "bad_device_items": ([], [{"identifiers": []}, 5]), "both_registries": (["x"], [None])}
+        for name, (extra_entities, extra_devices) in cases.items():
+            with self.subTest(name):
+                self.tearDown(); self.setUp(); self.registry += extra_entities; self.devices += extra_devices
+                self.deny(lambda: self.plan(), 409)
+    def test_malformed_item_appears_before_execute(self):
+        p = self.plan(); self.devices.append({"id": None}); self.deny(lambda: self.execute(p), 409)
     def test_identity_reverified_on_execute(self):
         p = self.plan(); self.devices[0]["identifiers"] = [["matter", "deviceid_" + DEV["light.b"]]]
         self.deny(lambda: self.execute(p), 409)
