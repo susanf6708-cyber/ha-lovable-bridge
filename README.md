@@ -1,103 +1,67 @@
-# HA Lovable Bridge – B2.1, granskningsversion 1.5.0
+# HA Lovable Bridge
 
-Ingen installation eller driftsättning har genomförts. Utgångspunkt: GitHub main 1.4.2, commit c0d7d215de0d80ac474ad31f79ed8f50b77b77ef.
+A small Home Assistant app that exposes selected Home Assistant entity metadata and allowlisted sensor data to a trusted Lovable backend.
 
-## Innehåll
-- `ha_lovable_bridge/bridge.py`: befintliga funktioner oförändrade; nya kommandorättigheter och registrering av B2.1.
-- `ha_lovable_bridge/light_control.py`: strikt validering, signerade 30-sekundersplaner, SQLite-engångsregister och individuella HA-mål.
-- `ha_lovable_bridge/config.yaml`: version 1.5.0.
-- `ha_lovable_bridge/Dockerfile`: kopierar även den nya modulen; inga nya runtime-paket.
-- `tests/test_light_control.py` och `original_bridge.py`: isolerade säkerhets- och regressionstester mot originalet.
+## Version
 
-## Säkerhetskontrakt
-Båda nya endpoints kräver X-API-Key och X-Admin-Key via befintligt Cloudflare Access. Bryggans adminnyckel autentiserar bara appservern. Appservern kontrollerar separat användarens verkliga adminroll med has_role.
+1.5.2
 
-POST `/api/lights/{entity_id}/command-plan` tar ett enda kommando: turn_on, turn_off, brightness + brightness_pct (0–100), color_temp + color_temp_kelvin, eller color + exakt ett av rgb_color/hs_color/xy_color/rgbw_color/rgbww_color. Extra fält avvisas.
+## Features in this version
 
-### HTTP-metod för command-plan
-Båda lamp-endpoints använder **POST**. Det finns ingen GET-route för `command-plan`, och ett GET-anrop ger `405 Method Not Allowed`.
+- B2.1 adds opt-in light command endpoints with short-lived signed, single-use plans. Commands are limited to allowlisted Matter light entities and verified direct light-group members. The appserver must separately authorize the real admin role; bridge API/admin keys alone do not authorize a user.
+- Light commands support on/off, brightness, color temperature and color where the entity capabilities allow it. Plans are revalidated at execution, replay protection is persistent under `/data`, and uncertain transport outcomes are never retried automatically.
+- Light control is disabled in the appserver by default and requires explicit `HA_LIGHT_CONTROL_ENABLED=true`. Installing this bridge version alone does not activate dashboard controls.
 
-| Endpoint | Metod | Gör |
-|---|---|---|
-| `/api/lights/{entity_id}/command-plan` | POST | Validerar och signerar en plan. Utför inget lampkommando. |
-| `/api/lights/{entity_id}/commands` | POST | Verifierar planen igen, förbrukar nonce och skickar tjänsteanrop till HA. |
+- `GET /api/energy/consumption` returns read-approved SaveEye daily and month-to-date energy consumption from cumulative-energy statistics. Daily values use five-minute statistics; month-to-date values use hourly long-term statistics. If the sensor was added after the calendar period began, the response marks the value as partial and includes its coverage start. Read-only and requires `X-API-Key` plus allowlist approval.
 
-Autentisering för båda: `X-API-Key`, `X-Admin-Key` och Cloudflare Service Token (`CF-Access-Client-Id`, `CF-Access-Client-Secret`). Appservern kontrollerar dessutom användarens adminroll och spärren `HA_LIGHT_CONTROL_ENABLED`.
-
-Exempel (endast plan, inget kommando utförs):
-
-```http
-POST /api/lights/light.kontor_dubbelkisel_30w/command-plan
-Content-Type: application/json
-X-API-Key: <API-nyckel>
-X-Admin-Key: <adminnyckel>
-CF-Access-Client-Id: <client id>
-CF-Access-Client-Secret: <client secret>
-
-{"command": "turn_on"}
-```
-
-Andra giltiga body-format: `{"command":"brightness","brightness_pct":60}`, `{"command":"color_temp","color_temp_kelvin":3000}`, `{"command":"color","rgb_color":[255,0,0]}`. Fälten ligger direkt i body, och okända fält ger valideringsfel.
-
-**Tillstånd:** `command-plan` läser HA:s register och tillstånd men skriver aldrig till HA och kan inte styra någon lampa. Planens nonce skapas slumpmässigt och bäddas bara in i den signerade planen. Den registreras som förbrukad först vid `commands`. Det **första** plananropet efter installation kan dock skapa `/data/light-plan-signing.key` och initiera `/data/light-plan-nonces.sqlite3` med nyckelns fingeravtryck. Det är en engångsinitiering, inte en förbrukning.
-
-Svaret innehåller `plan` och `plan_token`. Signaturen binder schema_version, nonce, target_entity_id, leaf_entity_ids, command, parameters, per_target, issued_at, expires_at, allowlist_version och allowlist_hash.
-
-POST `/api/lights/{entity_id}/commands` tar endast `{ "plan_token": "..." }`. Svaret anger `status: dispatched|uncertain`, completed_targets och total_targets. `dispatched` betyder tjänsteanrop skickat, inte verifierad fysisk status. Inga HA-state eller hemligheter returneras.
-
-`/data/light-plan-signing.key` innehåller en lokalt genererad 64-byte signeringsnyckel med rättigheter 0600. `/data/light-plan-nonces.sqlite3` lagrar förbrukade nonce beständigt. Vid exekvering får saknade lager aldrig återskapas. Nonce förbrukas före första HA-skrivningen och förblir förbrukat vid fel/omstart. För att återställa förlorat nonce-lager måste en ny signeringsnyckel initieras, vilket ogiltigförklarar samtliga tidigare planer. Nyckel och nonce-filer ska aldrig delas, committas eller ingå i en nedladdning.
-
-## Grupp- och integrationsgräns
-Endast fullständigt verifierade vanliga light-grupper med direkta individuella mål accepteras. Undergrupper, tomma/ofullständiga listor och ej godkända medlemmar nekas. HA får aldrig grupp-ID:t som styrmål.
-
-HA har ingen generell flagga som bevisar att en integrationsentitet är en individuell lampa. För den här första versionen finns positiv verifiering för **Matter-lampor** med entity-registry-identitet och en länkad Matter-enhet i device registry. Detta täcker hemmets nuvarande tre godkända lampentiteter, som enligt appens inventering använder Matter. Ogenomskinliga integrationsegna grupper (t.ex. Hue-rum) och andra ännu ej verifierbara integrationer nekas, även som gruppmedlemmar. Ytterligare individuella integrationer kräver en separat verifierad identitetsregel; inte ett generellt undantag.
-
-Vid utförandet läses entity/device registry och tillstånd igen. Allowlistens lås används genom slutkontroll, nonce-förbrukning och HA-skrivningar, så en samtidig policyersättning inte kan gå förbi kontrollen. Färgomvandling till lampans stödda format ingår i signerad per_target-data och jämförs på nytt.
-
-## Appens driftsättningsspärr
-Appserverns `HA_LIGHT_CONTROL_ENABLED` måste uttryckligen vara `true` innan verklig styrning tillåts. Den är avstängd som standard och har inte aktiverats här. Spärren stoppar direktanrop också för administratörer. Driftsättning, aktivering och verkliga funktionstester väntar på användarens godkännande.
-
-Vid timeout i endera kommunikationsledet läser appen status men upprepar aldrig ett kommando eller skapar automatiskt en ny plan. Demoreserv räknas inte som verifierad status.
-
-## Isolerade tester
-Kör i en separat Pythonmiljö med fastapi, pydantic, httpx och websockets:
-
-```sh
-python -m unittest discover -s tests -v
-```
-
-Samtliga HA-skrivningar i testerna är injicerade testdubblar. Tester gör ingen riktig nätverksstyrning. original_bridge.py är en testreferens och ska inte kopieras in i add-onens runtime-mapp.
-
-## Verifierade resultat
-- 69 Python-tester passerar, inklusive Matter-identitetskoppling (unique_id ↔ enhet och endpoint), endpointkontroller, återanvändning, samtidighet, omstart, registerförlust, nyckelförlust/byte, planmanipulation, gruppförändringar, kapabiliteter och befintliga endpoints.
-- 84 apptester passerar i 11 filer; samtliga tidigare 44 tester ingår.
-- Plattformens senaste byggkontroll: build OK.
-- Startsida och rumsvy kontrollerade i webbläsare vid 1280×1800 och 390×1800 utan verkliga kommandon.
-- Samma LightCard testat isolerat med ersatt hook: dimring, Kelvin, färg, släckning, gruppantal och osäkert resultat. Inga serverstyranrop gjordes.
-- Dockerimage och fysisk Home Assistant-styrning har inte testats eller installerats.
-
-## Godkänd versionshantering
-Användaren godkände commit och push av B2.1 den 11 december 2026, men inte installation, driftsättning, aktivering eller verklig lampstyrning.
-
-B2.1-koden och granskningspaketet finns redan i apprepositoryts commits `4bf5d6a` (implementation) och `7955ca9` (Matter-identitetsverifiering). Lovables Git-synk hanterar överföringen till det anslutna repositoryt; detta innebär inte publicering av appen eller installation av bryggan.
-
-Inför godkännandets dokumentationscommit kördes testerna om: 84/84 apptester, 69/69 isolerade Python-tester och appens typkontroll passerade. Inga verkliga lampanrop gjordes.
-
-Paketet ligger under `bridge-b21/` i apprepositoryt. Överföring till det separata bryggrepositoryts motsvarande källsökvägar är inte verifierad här. Installation, driftsättning, aktivering och fysiska funktionstester kräver ett separat godkännande.
+- `GET /api/energy/history?days=1|7|30` returns Home Assistant Recorder statistics for the approved SaveEye total active-power sensor only. It returns five-minute averages for 1- and 7-day views and hourly averages for the 30-day view. Requires `X-API-Key` and read approval in the stored allowlist. It is read-only.
 
 
-## Matter-diagnostik (1.5.1, utökad i 1.5.2)
-`GET /api/diagnostics/matter/{entity_id}` är helt skrivskyddad. Kräver `X-API-Key` och Cloudflare Access, ingen adminnyckel. Entiteten måste ha `read: true` i allowlisten, annars 404. Läser endast entity registry och device registry; skriver inget under `/data`, skapar inga planer och anropar inga HA-tjänster. Identitetsvärden loggas aldrig.
+- `GET /api/security` returns read-approved Verisure alarm, lock, and binary-sensor states only. It is read-only and excludes entity data from other integrations.
 
-- 1.5.1: endast `light.*`.
-- 1.5.2: alla entiteter med läsrätt, t.ex. `switch.*` och `sensor.*`. Styrkoden (`light_control.py`) är oförändrad.
+- `GET /api/inventory/entities` returns entity inventory metadata from Home Assistant's entity, device, and area registries, combined with current entity IDs. It does not return live state values.
+- `GET /api/allowlist` returns the stored read/control permissions list. Requires `X-API-Key`.
+- `PUT /api/allowlist` stores a versioned allowlist after validating its SHA-256 hash and permitted commands. Requires both `X-API-Key` and `X-Admin-Key`.
+- `GET /api/sensors` returns sensor and binary-sensor states only for entities approved for reading in the stored allowlist, including the readable Home Assistant area name resolved from the entity or its device assignment. Requires `X-API-Key`.
+- `GET /api/entities` returns the current state of read-approved light and switch entities only, including area, last update, and brightness when available. It is read-only and does not call Home Assistant services.
+- `GET /api/temperature` returns one configured temperature entity only when it is approved for reading in the allowlist. Requires `X-API-Key`.
 
-Fält i svaret:
-- `scope`: `light_control_rule` för lampor (samma beslut som styrvägen) eller `identity_only` för övriga (aldrig ett styrbeslut).
-- `unique_id`, `identifiers`: visas endast för Matter-entiteter.
-- `parsed`: `matter_device_id`, `endpoint`, `key`, `fabric_id`, `node_id`, `node_id_decimal`, `device_suffix`; `null` om `unique_id` inte kan tolkas strikt.
-- `connection.type`: `direct` (nodens egen enhet, ingen `via_device_id`), `bridged` (bryggat suffix lika med endpoint och `via_device_id` pekar entydigt på samma nods Matter-enhet; `parent_device` redovisas) eller `unknown` med `reason`. Allt som inte kan fastställas är `unknown`.
-- `linked_entities`: övriga entiteter på samma enhet.
-- `checks` och `verified`: `verified` är sant endast när alla kontroller är godkända. En avvikelse mellan bryggad endpoint och entitetens endpoint ger alltid `verified: false`.
+B2.1 implements the opt-in Home Assistant light command endpoints described above. All other `control` permissions remain inert unless a specific endpoint implements them; this bridge does not expose a generic Home Assistant service proxy.
 
-Övriga Matter-entiteter tolkas med samma format som lampor, men med valfri entitetsnyckel och endpoint 0 tillåten. Lampor använder fortfarande den strikta lampparsern.
+## Matter diagnostics (1.5.2)
+
+`GET /api/diagnostics/matter/{entity_id}` returns read-only Matter identity diagnostics. It requires `X-API-Key`, Cloudflare Access, and `read: true` for the entity in the stored allowlist; otherwise it returns 404. No admin key is required.
+
+- `scope` is `light_control_rule` for `light.*` entities, using the same identity rule as light control, or `identity_only` for other readable entities. `identity_only` is never a control decision.
+- `connection.type` is `direct` for a Matter node device without a parent bridge, `bridged` when `via_device_id` resolves unambiguously to the expected Matter node device, or `unknown` with a `reason` when the connection cannot be established safely.
+- The endpoint rule is strict: a bridged device suffix in `unique_id` must exactly match the entity endpoint. A mismatch fails verification; there is no exception for composite devices.
+- The endpoint reads only Home Assistant's entity and device registries. It does not call Home Assistant services, create plans, signing keys or nonce records, write under `/data`, change the allowlist, or grant control permission.
+
+## Configuration
+
+Configure these options in the app's Configuration tab:
+
+- `api_key`: shared API key required by all endpoints.
+- `admin_key`: separate secret required to update the allowlist.
+- `temperature_entity_id`: optional entity ID for the `/api/temperature` endpoint, for example `sensor.living_room_temperature`. Leave blank to disable that endpoint.
+
+Do not put real API keys, passwords, tokens, or private URLs in this repository. Enter secrets only in Home Assistant and the trusted server-side Lovable secrets store.
+
+## Security notes
+
+- Put this app behind an authenticated private tunnel or equivalent access control. Do not expose it directly to the public internet.
+- Keep `api_key` and `admin_key` separate and strong.
+- Only approve entities that the Lovable application actually needs.
+- The bridge stores the allowlist in `/data/allowlist.json` using an atomic file replacement and fails closed if the file is invalid.
+
+## Installation
+
+Add this repository URL in Home Assistant under **Settings → Apps → Install app → menu → Repositories**:
+
+`https://github.com/susanf6708-cyber/ha-lovable-bridge`
+
+Then select **HA Lovable Bridge**, install it, configure the secrets, and start it.
+
+## Important
+
+This is a user-maintained integration. Test it in your own Home Assistant environment before relying on it for important automations or access decisions.
