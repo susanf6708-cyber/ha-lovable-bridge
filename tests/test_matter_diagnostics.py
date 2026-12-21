@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "ha_lovable_bridge"))
 from light_control import matter_identity_verified, registry_well_formed, unique_registry_index
-from matter_diagnostics import install_matter_diagnostics, matter_diagnosis
+from matter_diagnostics import install_matter_diagnostics, matter_diagnosis, parse_matter_unique_id
 
 DEV = "1A2B3C4D5E6F7081-0000000000000011-MatterNodeDevice"
 UID = DEV + "-1-MatterLight-6-0"
@@ -73,7 +73,9 @@ class Diagnosis(unittest.TestCase):
     def test_fields(self):
         out = matter_diagnosis("light.a", *base())
         self.assertEqual(out["unique_id"], UID); self.assertEqual(out["device_id"], "d1")
-        self.assertEqual(out["parsed"], {"matter_device_id": DEV, "endpoint": 1, "key": "MatterLight"})
+        self.assertEqual(out["parsed"], {"matter_device_id": DEV, "endpoint": 1, "key": "MatterLight", "fabric_id": "1A2B3C4D5E6F7081",
+                                         "node_id": "0000000000000011", "node_id_decimal": 17, "device_suffix": "MatterNodeDevice"})
+        self.assertEqual(out["scope"], "light_control_rule"); self.assertEqual(out["connection"]["type"], "direct")
         self.assertIsNone(out["via_device_id"]); self.assertEqual(out["platform"], "matter")
     def test_duplicate_checks_reported(self):
         for name, reg, dev in variants():
@@ -186,5 +188,116 @@ class Endpoint(unittest.TestCase):
         app = FastAPI(); install_matter_diagnostics(app, lambda k: None, lambda: self.policy, threading.Lock(), broken)
         r = TestClient(app).get("/api/diagnostics/matter/light.a")
         self.assertEqual(r.status_code, 502); self.assertNotIn("secret", r.text)
+
+BRIDGED = DEV.replace("-MatterNodeDevice", "-3")
+
+def general(entity_id="switch.a", key="MatterPlug"):
+    """The light variants as a non-light Matter entity."""
+    for name, reg, dev in variants():
+        for e in reg:
+            if isinstance(e, dict):
+                if e.get("entity_id") == "light.a": e["entity_id"] = entity_id
+                if isinstance(e.get("unique_id"), str): e["unique_id"] = e["unique_id"].replace("MatterLight", key)
+        yield name, reg, dev
+
+def bridged_plug():
+    reg = [{"entity_id": "switch.a", "platform": "matter", "device_id": "d1", "unique_id": BRIDGED + "-3-MatterPlug-6-0"},
+           {"entity_id": "sensor.a_power", "platform": "matter", "device_id": "d1", "unique_id": BRIDGED + "-3-ElectricalPowerMeasurementWatt-144-8"},
+           {"entity_id": "sensor.other", "platform": "matter", "device_id": "d0", "unique_id": DEV + "-0-ThreadChannel-53-0"}]
+    dev = [{"id": "d1", "identifiers": [["matter", "deviceid_" + BRIDGED]], "via_device_id": "d0"},
+           {"id": "d0", "identifiers": [["matter", "deviceid_" + DEV]], "via_device_id": None, "name": "Bridge", "manufacturer": "M", "model": "B"}]
+    return reg, dev
+
+class GeneralDiagnosis(unittest.TestCase):
+    def test_same_outcomes_for_switch_and_sensor(self):
+        expected = {"ok", "child_endpoint_ok", "bridged_endpoint_ok"}
+        for eid, key in (("switch.a", "MatterPlug"), ("sensor.a", "TemperatureSensor")):
+            for name, reg, dev in general(eid, key):
+                with self.subTest(eid=eid, name=name):
+                    out = matter_diagnosis(eid, reg, dev)
+                    self.assertEqual(out["verified"], name in expected)
+                    self.assertEqual(out["scope"], "identity_only")
+                    if not out["verified"]:
+                        self.assertFalse(all(out["checks"].values())); self.assertEqual(out["connection"]["type"], "unknown")
+    def test_direct_device(self):
+        r, d = base(); r[0].update(entity_id="sensor.a", unique_id=DEV + "-0-ThreadChannel-53-0"); r.append(dict(r[0], entity_id="switch.a", unique_id=DEV + "-1-MatterPlug-6-0"))
+        out = matter_diagnosis("sensor.a", r, d)
+        self.assertTrue(out["verified"]); self.assertEqual(out["connection"], {"type": "direct", "reason": None, "parent_device": None})
+        self.assertEqual(out["parsed"], {"matter_device_id": DEV, "endpoint": 0, "key": "ThreadChannel", "fabric_id": "1A2B3C4D5E6F7081",
+                                         "node_id": "0000000000000011", "node_id_decimal": 17, "device_suffix": "MatterNodeDevice"})
+        self.assertEqual(out["linked_entities"], ["sensor.a", "switch.a"])
+    def test_bridged_device_and_parent(self):
+        out = matter_diagnosis("switch.a", *bridged_plug())
+        self.assertTrue(out["verified"]); self.assertEqual(out["connection"]["type"], "bridged")
+        self.assertEqual(out["connection"]["parent_device"], {"device_id": "d0", "name": "Bridge", "manufacturer": "M", "model": "B",
+                                                              "identifiers": [["matter", "deviceid_" + DEV]]})
+        self.assertEqual(out["linked_entities"], ["sensor.a_power", "switch.a"]); self.assertEqual(out["via_device_id"], "d0")
+    def test_endpoint_mismatch_never_verified(self):
+        for eid, uid in (("switch.a", BRIDGED + "-4-MatterPlug-6-0"), ("switch.a", BRIDGED + "-0-MatterPlug-6-0"),
+                         ("switch.a", DEV + "-65535-MatterPlug-6-0"), ("switch.a", DEV.replace("-MatterNodeDevice", "-65535") + "-65535-MatterPlug-6-0")):
+            r, d = bridged_plug(); r[0]["unique_id"] = uid
+            with self.subTest(uid):
+                out = matter_diagnosis(eid, r, d)
+                self.assertFalse(out["verified"]); self.assertFalse(out["checks"]["bridged_endpoint_matches"])
+                self.assertIsNone(out["parsed"]); self.assertEqual(out["connection"]["type"], "unknown")
+                self.assertIsNone(parse_matter_unique_id(uid))
+    def test_connection_unknown_unless_established(self):
+        def cases():
+            r, d = bridged_plug(); d[0]["via_device_id"] = None; yield "bridged_identity_without_parent_device", r, d
+            r, d = bridged_plug(); del d[0]["via_device_id"]; yield "via_device_id_not_reported", r, d
+            r, d = bridged_plug(); d[0]["via_device_id"] = "gone"; yield "parent_device_not_resolved", r, d
+            r, d = bridged_plug(); d[0]["via_device_id"] = ["d0"]; yield "parent_device_not_resolved", r, d
+            r, d = bridged_plug(); d[1]["identifiers"] = [["matter", "deviceid_" + DEV.replace("11", "99")]]; yield "parent_is_not_the_matter_node", r, d
+            r, d = bridged_plug(); d[1]["identifiers"] = [["hue", "x"]]; yield "parent_is_not_the_matter_node", r, d
+            r, d = bridged_plug(); d[1]["identifiers"].append(["matter", "deviceid_OTHER"]); yield "parent_is_not_the_matter_node", r, d
+            r, d = bridged_plug(); d[1]["identifiers"] = None; yield "parent_is_not_the_matter_node", r, d
+            r, d = bridged_plug(); r[0]["unique_id"] = DEV + "-1-MatterPlug-6-0"; d[0]["identifiers"] = [["matter", "deviceid_" + DEV + "-1"]]; yield "node_identity_with_parent_device", r, d
+        for reason, r, d in cases():
+            with self.subTest(reason):
+                out = matter_diagnosis("switch.a", r, d)
+                self.assertEqual(out["connection"], {"type": "unknown", "reason": reason, "parent_device": None})
+        # A duplicated parent device makes the whole lookup ambiguous.
+        r, d = bridged_plug(); d.append(copy.deepcopy(d[1]))
+        out = matter_diagnosis("switch.a", r, d)
+        self.assertEqual(out["connection"]["reason"], "parent_device_not_resolved")
+    def test_light_rule_not_widened(self):
+        # Keys and endpoints accepted for other domains never pass for a light.
+        for uid in (DEV + "-1-MatterPlug-6-0", DEV + "-0-MatterLight-6-0", DEV + "-1-TemperatureSensor-1026-0"):
+            r, d = base(); r[0]["unique_id"] = uid
+            with self.subTest(uid):
+                out = matter_diagnosis("light.a", r, d)
+                self.assertFalse(out["verified"]); self.assertFalse(matter_identity_verified(r[0], d[0], r))
+                self.assertEqual(out["scope"], "light_control_rule")
+    def test_non_matter_identity_not_returned(self):
+        r, d = base(); r[0].update(entity_id="lock.a", platform="verisure", unique_id="SERIAL-1"); d[0]["identifiers"] = [["verisure", "SERIAL-1"]]
+        out = matter_diagnosis("lock.a", r, d)
+        self.assertFalse(out["verified"]); self.assertNotIn("SERIAL-1", repr(out)); self.assertEqual(out["linked_entities"], [])
+
+class GeneralEndpoint(unittest.TestCase):
+    def setUp(self):
+        self.policy = {"version": 55, "entities": [
+            {"entity_id": "switch.a", "read": True, "control": False, "commands": []},
+            {"entity_id": "sensor.a_power", "read": False, "control": True, "commands": ["turn_on"]}]}
+        self.registry_calls = 0
+        async def registry():
+            self.registry_calls += 1; r, d = bridged_plug(); return r, d, []
+        def check(k):
+            if k != KEY: raise HTTPException(status_code=401, detail="Invalid API key")
+        app = FastAPI(); install_matter_diagnostics(app, check, lambda: copy.deepcopy(self.policy), threading.Lock(), registry)
+        self.client = TestClient(app)
+    def get(self, eid, key=KEY): return self.client.get(f"/api/diagnostics/matter/{eid}", headers={"X-API-Key": key} if key else {})
+    def test_switch_with_read(self):
+        r = self.get("switch.a"); self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["verified"]); self.assertEqual(r.json()["connection"]["type"], "bridged")
+    def test_requires_key_and_read(self):
+        self.assertEqual(self.get("switch.a", key=None).status_code, 401)
+        for eid in ["sensor.a_power", "sensor.other", "switch.unknown", "Switch.A", "switch", "switch.a.b", "switch.a%20"]:
+            with self.subTest(eid):
+                r = self.get(eid); self.assertEqual(r.status_code, 404); self.assertNotIn("unique_id", r.text)
+        self.assertEqual(self.registry_calls, 0)
+    def test_identity_not_logged(self):
+        with self.assertLogs(level=logging.DEBUG) as logs:
+            logging.getLogger("probe").debug("start"); self.get("switch.a")
+        self.assertFalse(any(BRIDGED in line or DEV in line for line in logs.output))
 
 if __name__ == "__main__": unittest.main()
