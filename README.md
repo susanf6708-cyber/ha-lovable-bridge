@@ -4,7 +4,7 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 
 ## Version
 
-1.5.0
+1.5.2
 
 ## Features in this version
 
@@ -27,6 +27,15 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 - `GET /api/temperature` returns one configured temperature entity only when it is approved for reading in the allowlist. Requires `X-API-Key`.
 
 B2.1 implements the opt-in Home Assistant light command endpoints described above. All other `control` permissions remain inert unless a specific endpoint implements them; this bridge does not expose a generic Home Assistant service proxy.
+
+## Matter diagnostics (1.5.2)
+
+`GET /api/diagnostics/matter/{entity_id}` returns read-only Matter identity diagnostics. It requires `X-API-Key`, Cloudflare Access, and `read: true` for the entity in the stored allowlist; otherwise it returns 404. No admin key is required.
+
+- `scope` is `light_control_rule` for `light.*` entities, using the same identity rule as light control, or `identity_only` for other readable entities. `identity_only` is never a control decision.
+- `connection.type` is `direct` for a Matter node device without a parent bridge, `bridged` when `via_device_id` resolves unambiguously to the expected Matter node device, or `unknown` with a `reason` when the connection cannot be established safely.
+- The endpoint rule is strict: a bridged device suffix in `unique_id` must exactly match the entity endpoint. A mismatch fails verification; there is no exception for composite devices.
+- The endpoint reads only Home Assistant's entity and device registries. It does not call Home Assistant services, create plans, signing keys or nonce records, write under `/data`, change the allowlist, or grant control permission.
 
 ## Configuration
 
