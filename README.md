@@ -4,21 +4,21 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 
 ## Version
 
-1.5.2
+1.6.0
 
 ## Features in this version
 
 - B2.1 adds opt-in light command endpoints with short-lived signed, single-use plans. Commands are limited to allowlisted Matter light entities and verified direct light-group members. The appserver must separately authorize the real admin role; bridge API/admin keys alone do not authorize a user.
 - Light commands support on/off, brightness, color temperature and color where the entity capabilities allow it. Plans are revalidated at execution, replay protection is persistent under `/data`, and uncertain transport outcomes are never retried automatically.
 - Light control is disabled in the appserver by default and requires explicit `HA_LIGHT_CONTROL_ENABLED=true`. Installing this bridge version alone does not activate dashboard controls.
+- Matter switch control adds separate `switch.*` on/off endpoints. Only entities verified as Matter devices and explicitly approved for both reading and control in the stored allowlist can be controlled. Both switch endpoints require `X-API-Key` and `X-Admin-Key`; commands use the same short-lived signed, single-use plan store and replay protection as light control. No generic Home Assistant service proxy is exposed.
+- Switch control is additionally gated by the Lovable appserver feature flag `HA_MATTER_SWITCH_CONTROL_ENABLED`, which is disabled by default. Installing this bridge version alone does not activate dashboard switch controls.
 
 - `GET /api/energy/consumption` returns read-approved SaveEye daily and month-to-date energy consumption from cumulative-energy statistics. Daily values use five-minute statistics; month-to-date values use hourly long-term statistics. If the sensor was added after the calendar period began, the response marks the value as partial and includes its coverage start. Read-only and requires `X-API-Key` plus allowlist approval.
 
 - `GET /api/energy/history?days=1|7|30` returns Home Assistant Recorder statistics for the approved SaveEye total active-power sensor only. It returns five-minute averages for 1- and 7-day views and hourly averages for the 30-day view. Requires `X-API-Key` and read approval in the stored allowlist. It is read-only.
 
-
 - `GET /api/security` returns read-approved Verisure alarm, lock, and binary-sensor states only. It is read-only and excludes entity data from other integrations.
-
 - `GET /api/inventory/entities` returns entity inventory metadata from Home Assistant's entity, device, and area registries, combined with current entity IDs. It does not return live state values.
 - `GET /api/allowlist` returns the stored read/control permissions list. Requires `X-API-Key`.
 - `PUT /api/allowlist` stores a versioned allowlist after validating its SHA-256 hash and permitted commands. Requires both `X-API-Key` and `X-Admin-Key`.
@@ -28,7 +28,7 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 
 B2.1 implements the opt-in Home Assistant light command endpoints described above. All other `control` permissions remain inert unless a specific endpoint implements them; this bridge does not expose a generic Home Assistant service proxy.
 
-## Matter diagnostics (1.5.2)
+## Matter diagnostics and switch control (1.6.0)
 
 `GET /api/diagnostics/matter/{entity_id}` returns read-only Matter identity diagnostics. It requires `X-API-Key`, Cloudflare Access, and `read: true` for the entity in the stored allowlist; otherwise it returns 404. No admin key is required.
 
@@ -36,13 +36,14 @@ B2.1 implements the opt-in Home Assistant light command endpoints described abov
 - `connection.type` is `direct` for a Matter node device without a parent bridge, `bridged` when `via_device_id` resolves unambiguously to the expected Matter node device, or `unknown` with a `reason` when the connection cannot be established safely.
 - The endpoint rule is strict: a bridged device suffix in `unique_id` must exactly match the entity endpoint. A mismatch fails verification; there is no exception for composite devices.
 - The endpoint reads only Home Assistant's entity and device registries. It does not call Home Assistant services, create plans, signing keys or nonce records, write under `/data`, change the allowlist, or grant control permission.
+- `POST /api/switches/{entity_id}/command-plan` and `POST /api/switches/{entity_id}/commands` provide Matter-only on/off control for one `switch.*` entity. Both require API and admin keys, and every plan and execution revalidates the entity's Matter identity, current state, allowlist permissions, and requested command. Plans expire after the B2.1 TTL and are single-use.
 
 ## Configuration
 
 Configure these options in the app's Configuration tab:
 
 - `api_key`: shared API key required by all endpoints.
-- `admin_key`: separate secret required to update the allowlist.
+- `admin_key`: separate secret required to update the allowlist and to authorize command endpoints.
 - `temperature_entity_id`: optional entity ID for the `/api/temperature` endpoint, for example `sensor.living_room_temperature`. Leave blank to disable that endpoint.
 
 Do not put real API keys, passwords, tokens, or private URLs in this repository. Enter secrets only in Home Assistant and the trusted server-side Lovable secrets store.

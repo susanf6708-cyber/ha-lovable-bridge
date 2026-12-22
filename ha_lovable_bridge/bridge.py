@@ -801,3 +801,11 @@ install_light_control(
 # 1.5.1: read-only Matter identity diagnostics; light control above is unchanged.
 from matter_diagnostics import install_matter_diagnostics
 install_matter_diagnostics(app, _check_api_key, _load_allowlist, ALLOWLIST_LOCK, _registry_data)
+
+
+# Matter-only switch control; existing light control routes remain unchanged.
+from switch_control import install_matter_switch_control
+install_matter_switch_control(
+    app, _check_api_key, _check_admin_key, _load_allowlist, ALLOWLIST_LOCK,
+    lambda: _ha_rest_get("/api/states"), _registry_data,
+)

@@ -1,0 +1,85 @@
+name: Bridge CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+      - feature/matter-switch-control
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bridge-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-tests:
+    name: Python tests (3.13)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-test.txt
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-test.txt
+
+      - name: Run complete test suite
+        run: python -m pytest -v
+
+  docker-build-and-smoke-test:
+    name: Docker build and startup smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build bridge image
+        run: docker build --pull -t ha-lovable-bridge:ci ./ha_lovable_bridge
+
+      - name: Start image and verify HTTP endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          data_dir="$RUNNER_TEMP/ha-lovable-bridge-data"
+          mkdir -p "$data_dir"
+          printf '%s\n' '{"api_key":"ci-test-api-key","admin_key":"ci-test-admin-key","temperature_entity_id":""}' > "$data_dir/options.json"
+
+          container_name="ha-lovable-bridge-ci"
+          cleanup() {
+            docker rm --force "$container_name" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run --detach --name "$container_name" \
+            --publish 8765:8765 \
+            --volume "$data_dir:/data" \
+            ha-lovable-bridge:ci
+
+          for attempt in $(seq 1 30); do
+            response="$(curl --silent --show-error --fail \
+              --header 'X-API-Key: ci-test-api-key' \
+              http://127.0.0.1:8765/api/allowlist 2>/dev/null || true)"
+            if [[ "$response" == *'"version":0'* ]]; then
+              echo "Bridge container started and authenticated API endpoint responded."
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "Bridge container did not become ready. Container logs:"
+          docker logs "$container_name"
+          exit 1
