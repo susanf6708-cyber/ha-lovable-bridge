@@ -21,7 +21,7 @@ class MatterSwitchController:
         self.store = PlanStore(Path(directory))
         self.read_policy, self.lock = read_policy, policy_lock
         self.read_states, self.read_registry, self.write = read_states, read_registry, write
-        self.clock = clock
+        self.clock = clock or (lambda: int(__import__("time").time()))
 
     def context(self, target, command, registry, policy, devices):
         if not isinstance(target, str) or not __import__("re").fullmatch(r"switch\.[a-z0-9_]+", target):
@@ -59,7 +59,7 @@ class MatterSwitchController:
             with self.lock:
                 context = self.context(target, {"command": request.command}, registry, self.read_policy(), devices)
                 import time, secrets
-                now = int(time.time()) if self.clock is None else self.clock()
+                now = self.clock()
                 plan = {"schema_version": 1, "nonce": secrets.token_hex(32), "issued_at": now, "expires_at": now + TTL, **context}
                 return {"plan": plan, "plan_token": self.store.sign(plan)}
         try: return await asyncio.to_thread(build)
