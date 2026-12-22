@@ -3,8 +3,11 @@ import copy
 import tempfile
 import threading
 import unittest
+import sys
 from pathlib import Path
 from fastapi import HTTPException
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "ha_lovable_bridge"))
 from light_control import PlanStore
 from switch_control import MatterSwitchController, SwitchCommand
 
