@@ -24,7 +24,7 @@ class MatterSwitchController:
         self.clock = clock
 
     def context(self, target, command, registry, policy, devices):
-        if not isinstance(target, str) or not __import__("re").fullmatch(r"switch\\.[a-z0-9_]+", target):
+        if not isinstance(target, str) or not __import__("re").fullmatch(r"switch\.[a-z0-9_]+", target):
             fail(422, "Invalid switch target")
         requested = command["command"]
         if requested not in {"turn_on", "turn_off"}:
