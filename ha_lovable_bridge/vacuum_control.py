@@ -24,6 +24,12 @@ VACUUM_COMMANDS = {"start", "pause", "stop", "return_to_base"}
 # anything unrecognised fail closed: a command must never be dispatched to a
 # robot whose current condition cannot be verified.
 VACUUM_STATES = {"cleaning", "docked", "paused", "returning", "error", "idle"}
+COMMAND_STATES = {
+    "start": {"docked", "paused", "idle", "error"},
+    "pause": {"cleaning", "returning"},
+    "stop": {"cleaning", "paused", "returning"},
+    "return_to_base": {"cleaning", "paused", "idle", "error"},
+}
 VACUUM_ID = re.compile(r"vacuum\.[a-z0-9_]+")
 
 
@@ -57,6 +63,8 @@ class VacuumController:
         state = states.get(target)
         if not entry or entry.get("disabled_by") is not None or not state or state.get("state") not in VACUUM_STATES:
             fail(409, "Vacuum target cannot be verified")
+        if state["state"] not in COMMAND_STATES[requested]:
+            fail(409, "Vacuum command is not valid for the current state")
         return {"target_entity_id": target, "leaf_entity_ids": [target], "command": requested, "parameters": {},
                 "per_target": [{"entity_id": target, "parameters": {}}],
                 "allowlist_version": policy.get("version", 0), "allowlist_hash": policy.get("hash")}
