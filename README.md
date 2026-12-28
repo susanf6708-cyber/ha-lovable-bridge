@@ -4,7 +4,7 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 
 ## Version
 
-1.6.0
+1.7.0
 
 ## Features in this version
 
@@ -13,6 +13,8 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 - Light control is disabled in the appserver by default and requires explicit `HA_LIGHT_CONTROL_ENABLED=true`. Installing this bridge version alone does not activate dashboard controls.
 - Matter switch control adds separate `switch.*` on/off endpoints. Only entities verified as Matter devices and explicitly approved for both reading and control in the stored allowlist can be controlled. Both switch endpoints require `X-API-Key` and `X-Admin-Key`; commands use the same short-lived signed, single-use plan store and replay protection as light control. No generic Home Assistant service proxy is exposed.
 - Switch control is additionally gated by the Lovable appserver feature flag `HA_MATTER_SWITCH_CONTROL_ENABLED`, which is disabled by default. Installing this bridge version alone does not activate dashboard switch controls.
+- Vacuum support adds `GET /api/vacuums` (read-only state, battery, fan speed and status for read-approved `vacuum.*` entities) and `start`/`pause`/`stop`/`return_to_base` command endpoints. Vacuums are not Matter devices, so instead of Matter identity every plan and execution revalidates that the entity exists in the registry, is not disabled, is approved for reading and control with the requested command, and reports a known vacuum state; `unavailable`/`unknown` fail closed. Both command endpoints require `X-API-Key` and `X-Admin-Key` and use the same short-lived signed, single-use plan store and replay protection as light control. No generic Home Assistant service proxy is exposed.
+- Vacuum control should likewise be gated by a Lovable appserver feature flag (for example `HA_VACUUM_CONTROL_ENABLED`, disabled by default) before dashboard controls are activated. Installing this bridge version alone does not activate dashboard vacuum controls.
 
 - `GET /api/energy/consumption` returns read-approved SaveEye daily and month-to-date energy consumption from cumulative-energy statistics. Daily values use five-minute statistics; month-to-date values use hourly long-term statistics. If the sensor was added after the calendar period began, the response marks the value as partial and includes its coverage start. Read-only and requires `X-API-Key` plus allowlist approval.
 
@@ -27,6 +29,12 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 - `GET /api/temperature` returns one configured temperature entity only when it is approved for reading in the allowlist. Requires `X-API-Key`.
 
 B2.1 implements the opt-in Home Assistant light command endpoints described above. All other `control` permissions remain inert unless a specific endpoint implements them; this bridge does not expose a generic Home Assistant service proxy.
+
+## Vacuum support (1.7.0)
+
+`GET /api/vacuums` returns read-approved `vacuum.*` states only, including battery level, fan speed, status, area and last update where available. It is read-only, requires `X-API-Key`, and does not call Home Assistant services.
+
+`POST /api/vacuums/{entity_id}/command-plan` and `POST /api/vacuums/{entity_id}/commands` provide `start`, `pause`, `stop` and `return_to_base` control for one `vacuum.*` entity. Both require API and admin keys, and every plan and execution revalidates the registry entry (present and not disabled), the current vacuum state (one of `cleaning`, `docked`, `paused`, `returning`, `error`, `idle`), allowlist permissions, and the requested command. Plans expire after the B2.1 TTL and are single-use; an uncertain transport outcome is reported as `uncertain` and never retried automatically. To use it, approve the vacuum in the stored allowlist with `read: true`, `control: true` and the permitted commands, for example `vacuum.hall_ove` with `["pause", "return_to_base", "start", "stop"]`.
 
 ## Matter diagnostics and switch control (1.6.0)
 

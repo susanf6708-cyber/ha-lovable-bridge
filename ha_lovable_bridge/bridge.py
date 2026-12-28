@@ -43,6 +43,7 @@ COMMANDS_BY_DOMAIN = {
     "lock": {"lock", "unlock"},
     "scene": {"activate"},
     "automation": {"enable", "disable", "trigger"},
+    "vacuum": {"start", "pause", "stop", "return_to_base"},
 }
 
 
@@ -806,6 +807,13 @@ install_matter_diagnostics(app, _check_api_key, _load_allowlist, ALLOWLIST_LOCK,
 # Matter-only switch control; existing light control routes remain unchanged.
 from switch_control import install_matter_switch_control
 install_matter_switch_control(
+    app, _check_api_key, _check_admin_key, _load_allowlist, ALLOWLIST_LOCK,
+    lambda: _ha_rest_get("/api/states"), _registry_data,
+)
+
+# Vacuum read and control (not Matter); existing routes remain unchanged.
+from vacuum_control import install_vacuum_control
+install_vacuum_control(
     app, _check_api_key, _check_admin_key, _load_allowlist, ALLOWLIST_LOCK,
     lambda: _ha_rest_get("/api/states"), _registry_data,
 )
