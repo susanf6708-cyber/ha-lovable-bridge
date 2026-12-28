@@ -108,6 +108,22 @@ class VacuumTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             self.plan()
         self.assertEqual(self.calls, [])
+    def test_command_is_denied_for_incompatible_current_state(self):
+        cases = [("cleaning", "start"), ("docked", "pause"), ("docked", "stop")]
+        for state, command in cases:
+            with self.subTest(state=state, command=command):
+                self.states[0]["state"] = state
+                with self.assertRaises(HTTPException):
+                    self.plan(command=command)
+                self.assertEqual(self.calls, [])
+
+    def test_command_is_revalidated_against_state_before_execution(self):
+        plan = self.plan(command="start")
+        self.states[0]["state"] = "cleaning"
+        with self.assertRaises(HTTPException):
+            self.execute(plan)
+        self.assertEqual(self.calls, [])
+
     def test_replay_is_denied(self):
         plan = self.plan()
         self.execute(plan)
