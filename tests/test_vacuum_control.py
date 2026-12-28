@@ -274,7 +274,7 @@ class VacuumEndpointAuthTests(unittest.TestCase):
         response = self.client.post(url, json=body, headers=self.headers)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "dispatched")
-        self.assertEqual(self.calls, [("return_to_base", {"entity_id": "vacuum.hall_ove"})])
+        self.assertEqual(self.calls, [("start", {"entity_id": "vacuum.hall_ove"})])
 
 
 if __name__ == "__main__":
