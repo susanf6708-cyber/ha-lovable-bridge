@@ -62,9 +62,11 @@ class VacuumTests(unittest.TestCase):
         self.assertEqual(self.execute(plan)["status"], "dispatched")
         self.assertEqual(self.calls, [("start", {"entity_id": "vacuum.hall_ove"})])
     def test_each_supported_command_dispatches(self):
+        states = {"start": "docked", "pause": "cleaning", "stop": "cleaning", "return_to_base": "cleaning"}
         for command in COMMANDS:
             with self.subTest(command=command):
                 self.calls.clear()
+                self.states[0]["state"] = states[command]
                 self.execute(self.plan(command=command))
                 self.assertEqual(self.calls, [(command, {"entity_id": "vacuum.hall_ove"})])
     def test_unsupported_command_is_denied(self):
@@ -252,7 +254,7 @@ class VacuumEndpointAuthTests(unittest.TestCase):
     def test_command_execution_requires_api_and_admin_keys(self):
         plan_response = self.client.post(
             "/api/vacuums/vacuum.hall_ove/command-plan",
-            json={"command": "return_to_base"}, headers=self.headers,
+            json={"command": "start"}, headers=self.headers,
         )
         self.assertEqual(plan_response.status_code, 200)
         body = {"plan_token": plan_response.json()["plan_token"]}
