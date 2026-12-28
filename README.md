@@ -4,7 +4,7 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 
 ## Version
 
-1.7.0
+1.8.0
 
 ## Features in this version
 
@@ -15,6 +15,7 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 - Switch control is additionally gated by the Lovable appserver feature flag `HA_MATTER_SWITCH_CONTROL_ENABLED`, which is disabled by default. Installing this bridge version alone does not activate dashboard switch controls.
 - Vacuum support adds `GET /api/vacuums` (read-only state, battery, fan speed and status for read-approved `vacuum.*` entities) and `start`/`pause`/`stop`/`return_to_base` command endpoints. Vacuums are not Matter devices, so instead of Matter identity every plan and execution revalidates that the entity exists in the registry, is not disabled, is approved for reading and control with the requested command, and reports a known vacuum state; `unavailable`/`unknown` fail closed. Both command endpoints require `X-API-Key` and `X-Admin-Key` and use the same short-lived signed, single-use plan store and replay protection as light control. No generic Home Assistant service proxy is exposed.
 - Vacuum control should likewise be gated by a Lovable appserver feature flag (for example `HA_VACUUM_CONTROL_ENABLED`, disabled by default) before dashboard controls are activated. Installing this bridge version alone does not activate dashboard vacuum controls.
+- Automation and scene read support adds `GET /api/automations` and `GET /api/scenes` (read-only state for read-approved `automation.*` and `scene.*` entities). Both require `X-API-Key`, return only allowlisted entities, and never call Home Assistant services: enabling, disabling or triggering automations and activating scenes are not implemented, and no generic Home Assistant service proxy is exposed.
 
 - `GET /api/energy/consumption` returns read-approved SaveEye daily and month-to-date energy consumption from cumulative-energy statistics. Daily values use five-minute statistics; month-to-date values use hourly long-term statistics. If the sensor was added after the calendar period began, the response marks the value as partial and includes its coverage start. Read-only and requires `X-API-Key` plus allowlist approval.
 
@@ -29,6 +30,12 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 - `GET /api/temperature` returns one configured temperature entity only when it is approved for reading in the allowlist. Requires `X-API-Key`.
 
 B2.1 implements the opt-in Home Assistant light command endpoints described above. All other `control` permissions remain inert unless a specific endpoint implements them; this bridge does not expose a generic Home Assistant service proxy.
+
+## Automations and scenes read support (1.8.0)
+
+`GET /api/automations` returns read-approved `automation.*` entities only, as `{"count": n, "automations": [...]}`. Each automation carries `entity_id`, `state` (`on` or `off`; an automation reporting any other state is left out rather than guessed at), `friendly_name`, `last_triggered` (timestamp or `null`), `mode` when Home Assistant reports a known run mode (`single`, `restart`, `queued` or `parallel`), `area_id`/`area_name` resolved from the entity or its device assignment, and `last_changed`/`last_updated`. `GET /api/scenes` returns read-approved `scene.*` entities only, as `{"count": n, "scenes": [...]}`, each with `entity_id`, `friendly_name`, `last_activated` (the scene's last-activation timestamp, or `null` when it has never been activated or the value cannot be parsed), `area_id`/`area_name`, and `last_changed`/`last_updated`. No other Home Assistant attributes are returned.
+
+Both endpoints are read-only, require `X-API-Key` (no admin key), and do not call Home Assistant services. When no automation or scene is approved for reading, the endpoint returns a count of 0 without contacting Home Assistant. To use them, approve the entities in the stored allowlist with `read: true`, `control: false` and `commands: []`. Automation and scene control is not implemented in this version.
 
 ## Vacuum support (1.7.0)
 
