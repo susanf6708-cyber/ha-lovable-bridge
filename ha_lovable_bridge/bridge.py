@@ -44,6 +44,7 @@ COMMANDS_BY_DOMAIN = {
     "scene": {"activate"},
     "automation": {"enable", "disable", "trigger"},
     "vacuum": {"start", "pause", "stop", "return_to_base"},
+    "media_player": {"media_play", "media_pause", "volume_set", "volume_mute"},
 }
 
 
@@ -831,5 +832,13 @@ install_automations_read(
 from media_players_read import install_media_players_read
 install_media_players_read(
     app, _check_api_key, _load_allowlist, ALLOWLIST_LOCK,
+    lambda: _ha_rest_get("/api/states"), _registry_data,
+)
+
+
+# Matsal Sonos media control: exact single-speaker target, raw group membership checked.
+from media_player_control import install_matsal_media_control
+install_matsal_media_control(
+    app, _check_api_key, _check_admin_key, _load_allowlist, ALLOWLIST_LOCK,
     lambda: _ha_rest_get("/api/states"), _registry_data,
 )
