@@ -4,7 +4,7 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 
 ## Version
 
-1.8.0
+1.10.0
 
 ## Features in this version
 
@@ -52,6 +52,11 @@ Both endpoints are read-only, require `X-API-Key` (no admin key), and do not cal
 - The endpoint rule is strict: a bridged device suffix in `unique_id` must exactly match the entity endpoint. A mismatch fails verification; there is no exception for composite devices.
 - The endpoint reads only Home Assistant's entity and device registries. It does not call Home Assistant services, create plans, signing keys or nonce records, write under `/data`, change the allowlist, or grant control permission.
 - `POST /api/switches/{entity_id}/command-plan` and `POST /api/switches/{entity_id}/commands` provide Matter-only on/off control for one `switch.*` entity. Both require API and admin keys, and every plan and execution revalidates the entity's Matter identity, current state, allowlist permissions, and requested command. Plans expire after the B2.1 TTL and are single-use.
+
+
+## Matsal media player control (1.10.0)
+
+`POST /api/media_players/{entity_id}/command-plan` and `POST /api/media_players/{entity_id}/commands` provide only `media_play`, `media_pause`, `volume_set` (integer `volume_pct`, 0–100), and `volume_mute` (boolean `is_muted`) for the exact entity `media_player.unnamed_room_unnamed_room_2`. Both routes require API and admin keys. Every plan and execution reads Home Assistant's raw state and requires `group_members` to be exactly `["media_player.unnamed_room_unnamed_room_2"]`; missing, malformed, or grouped membership is denied. No group targets, generic service proxy, toggle, stop, or automatic retry are provided. Media plans use separate signing key, HMAC domain and replay database. The Lovable app must additionally gate this with `HA_MEDIA_CONTROL_ENABLED`, off by default. This bridge route alone does not activate dashboard controls.
 
 ## Configuration
 
