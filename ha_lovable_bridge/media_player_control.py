@@ -18,7 +18,7 @@ from pathlib import Path
 from fastapi import Header
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, Field
 
-from light_control import PlanStore, TTL, fail, registry_well_formed, unique_registry_index
+from light_control import Execute, PlanStore, TTL, fail, registry_well_formed, unique_registry_index
 
 MATSAL_PLAYER = "media_player.unnamed_room_unnamed_room_2"
 MEDIA_ID = re.compile(r"^media_player\\.[a-z0-9_]+$")
