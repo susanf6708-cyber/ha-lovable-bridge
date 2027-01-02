@@ -2,6 +2,7 @@ import tempfile
 import threading
 import unittest
 import sys
+from pydantic import ValidationError
 from pathlib import Path
 from fastapi import HTTPException
 
@@ -102,7 +103,8 @@ class MatsalMediaControlTests(unittest.TestCase):
 
     def test_mute_requires_boolean(self):
         for value in (0, 1, "true", None):
-            self.denied(lambda v=value: self.plan("volume_mute", is_muted=v), 422)
+            with self.assertRaises(ValidationError):
+                MediaCommand(command="volume_mute", is_muted=value)
         self.assertEqual(self.plan("volume_mute", is_muted=True)["plan"]["parameters"], {"is_muted": True})
 
     def test_unknown_commands_and_extra_parameters_denied(self):
