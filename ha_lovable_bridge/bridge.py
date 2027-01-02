@@ -825,3 +825,11 @@ install_automations_read(
     app, _check_api_key, _load_allowlist, ALLOWLIST_LOCK,
     lambda: _ha_rest_get("/api/states"), _registry_data,
 )
+
+# Media player read support (read-only, no control); existing routes remain
+# unchanged.
+from media_players_read import install_media_players_read
+install_media_players_read(
+    app, _check_api_key, _load_allowlist, ALLOWLIST_LOCK,
+    lambda: _ha_rest_get("/api/states"), _registry_data,
+)
