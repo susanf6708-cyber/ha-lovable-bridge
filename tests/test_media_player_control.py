@@ -105,8 +105,8 @@ class MatsalMediaControlTests(unittest.TestCase):
         self.devices[0]["model"] = "Other model"
         self.denied(lambda: self.plan(), 409)
         self.devices[0]["model"] = "Era 100"
-        self.devices.append(dict(self.devices[0], id="duplicate-device"))
-        self.registry[0]["device_id"] = "duplicate-device"
+        self.devices.append(dict(self.devices[0]))
+        self.registry[0]["device_id"] = "sonos-device"
         self.denied(lambda: self.plan(), 409)
 
     def test_pause_requires_playing(self):
