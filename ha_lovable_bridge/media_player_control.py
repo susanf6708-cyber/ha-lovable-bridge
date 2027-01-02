@@ -31,6 +31,10 @@ class MediaCommand(BaseModel):
     volume_pct: StrictInt | None = None
     is_muted: StrictBool | None = None
 
+class MediaExecute(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    plan_token: str = Field(min_length=10, max_length=65536)
+
 
 class MediaPlanStore(PlanStore):
     """Independent signing key, replay database and HMAC domain for media."""
@@ -223,9 +227,7 @@ def install_matsal_media_control(app, api_check, admin_check, read_policy, polic
         api_check(x_api_key); admin_check(x_admin_key)
         return await controller.plan(entity_id, payload)
     @app.post("/api/media_players/{entity_id}/commands")
-    async def commands(entity_id: str, payload: BaseModel, x_api_key: str = Header(default=""), x_admin_key: str = Header(default="")):
+    async def commands(entity_id: str, payload: MediaExecute, x_api_key: str = Header(default=""), x_admin_key: str = Header(default="")):
         api_check(x_api_key); admin_check(x_admin_key)
-        token = getattr(payload, "plan_token", None)
-        if not isinstance(token, str): fail(422, "Invalid media command plan")
-        return await controller.execute(entity_id, token)
+        return await controller.execute(entity_id, payload.plan_token)
     return controller
