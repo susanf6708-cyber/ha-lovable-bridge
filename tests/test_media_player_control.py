@@ -1,8 +1,11 @@
 import tempfile
 import threading
 import unittest
+import sys
 from pathlib import Path
 from fastapi import HTTPException
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ha_lovable_bridge"))
 
 from media_player_control import (
     MATSAL_PLAYER, MediaCommand, MatsalMediaController, _service_call
