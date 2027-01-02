@@ -102,9 +102,10 @@ class MatsalMediaControlTests(unittest.TestCase):
         self.assertEqual(self.plan("volume_set", volume_pct=100)["plan"]["parameters"], {"volume_pct": 100})
 
     def test_mute_requires_boolean(self):
-        for value in (0, 1, "true", None):
+        for value in (0, 1, "true"):
             with self.assertRaises(ValidationError):
                 MediaCommand(command="volume_mute", is_muted=value)
+        self.denied(lambda: self.plan("volume_mute", is_muted=None), 422)
         self.assertEqual(self.plan("volume_mute", is_muted=True)["plan"]["parameters"], {"is_muted": True})
 
     def test_unknown_commands_and_extra_parameters_denied(self):
