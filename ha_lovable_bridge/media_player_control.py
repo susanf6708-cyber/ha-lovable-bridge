@@ -22,7 +22,9 @@ from light_control import Execute, PlanStore, TTL, fail, registry_well_formed, u
 
 MATSAL_PLAYER = "media_player.unnamed_room_unnamed_room_2"
 MATSAL_MANUFACTURER = "Sonos"
-MATSAL_MODEL = "Era 100"
+# Home Assistant reports the Matsal speaker as "Era 100 SL" (the microphone-free
+# Era 100); both names of the same model are accepted, nothing else.
+MATSAL_MODELS = frozenset({"Era 100", "Era 100 SL"})
 MEDIA_ID = re.compile(r"^media_player\.[a-z0-9_]+$")
 MEDIA_COMMANDS = {"media_play", "media_pause", "volume_set", "volume_mute"}
 
@@ -120,7 +122,8 @@ class MatsalMediaController:
         if (
             not device
             or device.get("manufacturer") != MATSAL_MANUFACTURER
-            or device.get("model") != MATSAL_MODEL
+            or not isinstance(device.get("model"), str)
+            or device.get("model") not in MATSAL_MODELS
             or device.get("disabled_by") is not None
         ):
             fail(409, "Expected Sonos Era 100 device cannot be verified")
