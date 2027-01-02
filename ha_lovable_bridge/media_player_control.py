@@ -21,6 +21,8 @@ from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, Field
 from light_control import Execute, PlanStore, TTL, fail, registry_well_formed, unique_registry_index
 
 MATSAL_PLAYER = "media_player.unnamed_room_unnamed_room_2"
+MATSAL_MANUFACTURER = "Sonos"
+MATSAL_MODEL = "Era 100"
 MEDIA_ID = re.compile(r"^media_player\.[a-z0-9_]+$")
 MEDIA_COMMANDS = {"media_play", "media_pause", "volume_set", "volume_mute"}
 
@@ -100,7 +102,7 @@ class MatsalMediaController:
         self.read_states, self.read_registry, self.write = read_states, read_registry, write
         self.clock = clock or (lambda: int(time.time()))
 
-    def context(self, target, request, registry, policy):
+    def context(self, target, request, registry, devices, policy):
         if target != MATSAL_PLAYER or not MEDIA_ID.fullmatch(target):
             fail(403, "Only the approved Matsal speaker can be controlled")
         command = _normalize(request)
@@ -108,8 +110,20 @@ class MatsalMediaController:
             fail(409, "Media player registry cannot be verified")
         entries, _ = unique_registry_index(registry, "entity_id")
         entry = entries.get(target)
-        if not entry or entry.get("disabled_by") is not None:
-            fail(409, "Matsal speaker cannot be verified")
+        if not entry or entry.get("disabled_by") is not None or entry.get("platform") != "sonos":
+            fail(409, "Matsal Sonos integration cannot be verified")
+        if not registry_well_formed(devices, "id"):
+            fail(409, "Matsal speaker device registry cannot be verified")
+        device_entries, _ = unique_registry_index(devices, "id")
+        device_id = entry.get("device_id")
+        device = device_entries.get(device_id) if isinstance(device_id, str) else None
+        if (
+            not device
+            or device.get("manufacturer") != MATSAL_MANUFACTURER
+            or device.get("model") != MATSAL_MODEL
+            or device.get("disabled_by") is not None
+        ):
+            fail(409, "Expected Sonos Era 100 device cannot be verified")
         permissions = {
             item.get("entity_id"): item for item in policy.get("entities", [])
             if isinstance(item, dict)
@@ -148,6 +162,9 @@ class MatsalMediaController:
                 fail(409, "Volume state cannot be verified")
         return {
             "target_entity_id": target, **command,
+            "device_id": device_id,
+            "manufacturer": device.get("manufacturer"),
+            "model": device.get("model"),
             "allowlist_version": policy.get("version", 0),
             "allowlist_hash": policy.get("hash"),
             "group_members": [target],
@@ -155,12 +172,12 @@ class MatsalMediaController:
 
     async def plan(self, target, request):
         try:
-            registry, _devices, _areas = await self.read_registry()
+            registry, devices, _areas = await self.read_registry()
         except Exception:
             fail(502, "Home Assistant verification unavailable")
         def build():
             with self.lock:
-                context = self.context(target, request, registry, self.read_policy())
+                context = self.context(target, request, registry, devices, self.read_policy())
                 now = self.clock()
                 plan = {"schema_version": 1, "nonce": secrets.token_hex(32), "issued_at": now, "expires_at": now + TTL, **context}
                 return {"plan": plan, "plan_token": self.store.sign(plan)}
@@ -181,7 +198,7 @@ class MatsalMediaController:
         def run():
             with self.lock:
                 self.store.verify(token, target, self.clock())
-                context = self.context(target, request, registry, self.read_policy())
+                context = self.context(target, request, registry, devices, self.read_policy())
                 if any(plan.get(k) != v for k, v in context.items()):
                     fail(409, "Media command plan no longer matches current speaker or policy")
                 self.store.verify(token, target, self.clock())
