@@ -97,8 +97,11 @@ class MatsalMediaControlTests(unittest.TestCase):
         self.assertEqual(self.plan("media_pause")["plan"]["command"], "media_pause")
 
     def test_volume_bounds_and_strict_types(self):
-        for value in (-1, 101, True, 50.0):
+        for value in (-1, 101):
             self.denied(lambda v=value: self.plan("volume_set", volume_pct=v), 422)
+        for value in (True, 50.0):
+            with self.assertRaises(ValidationError):
+                MediaCommand(command="volume_set", volume_pct=value)
         self.assertEqual(self.plan("volume_set", volume_pct=100)["plan"]["parameters"], {"volume_pct": 100})
 
     def test_mute_requires_boolean(self):
