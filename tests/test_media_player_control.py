@@ -9,8 +9,11 @@ from fastapi import HTTPException
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ha_lovable_bridge"))
 
 from media_player_control import (
-    MATSAL_PLAYER, MediaCommand, MatsalMediaController, _service_call
+    MATSAL_PLAYER, MediaCommand, MatsalMediaController, _service_call,
+    install_matsal_media_control,
 )
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 
 class MatsalMediaControlTests(unittest.TestCase):
@@ -24,6 +27,10 @@ class MatsalMediaControlTests(unittest.TestCase):
             "entity_id": MATSAL_PLAYER, "disabled_by": None,
             "platform": "sonos", "device_id": "sonos-device",
         }]
+        self.devices = [{
+            "id": "sonos-device", "manufacturer": "Sonos", "model": "Era 100",
+            "disabled_by": None,
+        }]
         self.states = [{
             "entity_id": MATSAL_PLAYER, "state": "paused",
             "attributes": {"group_members": [MATSAL_PLAYER], "volume_level": 0.09, "is_volume_muted": False},
@@ -35,7 +42,7 @@ class MatsalMediaControlTests(unittest.TestCase):
         )
 
     async def registry_read(self):
-        return self.registry, [], []
+        return self.registry, self.devices, []
 
     def write(self, service, payload):
         self.calls.append((service, payload))
@@ -91,6 +98,17 @@ class MatsalMediaControlTests(unittest.TestCase):
         self.registry.append(dict(self.registry[0]))
         self.denied(lambda: self.plan(), 409)
 
+    def test_only_verified_sonos_era_100_device(self):
+        self.registry[0]["platform"] = "other"
+        self.denied(lambda: self.plan(), 409)
+        self.registry[0]["platform"] = "sonos"
+        self.devices[0]["model"] = "Other model"
+        self.denied(lambda: self.plan(), 409)
+        self.devices[0]["model"] = "Era 100"
+        self.devices.append(dict(self.devices[0], id="duplicate-device"))
+        self.registry[0]["device_id"] = "duplicate-device"
+        self.denied(lambda: self.plan(), 409)
+
     def test_pause_requires_playing(self):
         self.denied(lambda: self.plan("media_pause"), 409)
         self.states[0]["state"] = "playing"
@@ -125,6 +143,75 @@ class MatsalMediaControlTests(unittest.TestCase):
         p = self.plan()
         self.policy["version"] = 8
         self.denied(lambda: self.execute(p), 409)
+        self.assertEqual(self.calls, [])
+
+
+class MatsalMediaEndpointTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.policy = {"version": 1, "hash": "b" * 64, "entities": [{
+            "entity_id": MATSAL_PLAYER, "read": True, "control": True,
+            "commands": ["media_play", "media_pause", "volume_mute", "volume_set"],
+        }]}
+        self.registry = [{
+            "entity_id": MATSAL_PLAYER, "disabled_by": None,
+            "platform": "sonos", "device_id": "sonos-device",
+        }]
+        self.devices = [{
+            "id": "sonos-device", "manufacturer": "Sonos", "model": "Era 100",
+            "disabled_by": None,
+        }]
+        self.states = [{
+            "entity_id": MATSAL_PLAYER, "state": "paused",
+            "attributes": {"group_members": [MATSAL_PLAYER], "volume_level": 0.3, "is_volume_muted": False},
+        }]
+        self.calls = []
+        app = FastAPI()
+        def check_api(value):
+            if value != "api-secret":
+                raise HTTPException(status_code=401)
+        def check_admin(value):
+            if value != "admin-secret":
+                raise HTTPException(status_code=403)
+        async def read_registry():
+            return self.registry, self.devices, []
+        install_matsal_media_control(
+            app, check_api, check_admin, lambda: self.policy, threading.RLock(),
+            lambda: self.states, read_registry, Path(self.tmp.name),
+            lambda service, payload: self.calls.append((service, payload)),
+        )
+        self.client = TestClient(app)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def headers(self):
+        return {"X-API-Key": "api-secret", "X-Admin-Key": "admin-secret"}
+
+    def test_http_endpoint_authentication(self):
+        url = f"/api/media_players/{MATSAL_PLAYER}/command-plan"
+        self.assertEqual(self.client.post(url, json={"command": "media_play"}).status_code, 401)
+        self.assertEqual(self.client.post(url, json={"command": "media_play"}, headers={"X-API-Key": "api-secret"}).status_code, 403)
+
+    def test_http_plan_and_execute_accepts_signed_token(self):
+        url = f"/api/media_players/{MATSAL_PLAYER}"
+        planned = self.client.post(url + "/command-plan", json={"command": "media_play"}, headers=self.headers())
+        self.assertEqual(planned.status_code, 200, planned.text)
+        token = planned.json()["plan_token"]
+        executed = self.client.post(url + "/commands", json={"plan_token": token}, headers=self.headers())
+        self.assertEqual(executed.status_code, 200, executed.text)
+        self.assertEqual(executed.json()["status"], "dispatched")
+        self.assertEqual(self.calls, [("media_play", {"entity_id": MATSAL_PLAYER})])
+
+    def test_http_execute_rejects_missing_or_extra_fields(self):
+        url = f"/api/media_players/{MATSAL_PLAYER}/commands"
+        self.assertEqual(self.client.post(url, json={}, headers=self.headers()).status_code, 422)
+        self.assertEqual(self.client.post(url, json={"plan_token": "1234567890", "extra": True}, headers=self.headers()).status_code, 422)
+
+    def test_http_rejects_kitchen_target(self):
+        url = "/api/media_players/media_player.kitchen/command-plan"
+        response = self.client.post(url, json={"command": "media_play"}, headers=self.headers())
+        self.assertEqual(response.status_code, 403)
         self.assertEqual(self.calls, [])
 
 
