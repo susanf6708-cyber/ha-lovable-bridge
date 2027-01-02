@@ -191,7 +191,7 @@ class MatsalMediaController:
     async def execute(self, target, token):
         plan = self.store.verify(token, target, self.clock())
         try:
-            registry, _devices, _areas = await self.read_registry()
+            registry, devices, _areas = await self.read_registry()
         except Exception:
             fail(502, "Home Assistant verification unavailable")
         request = MediaCommand(command=plan.get("command"), **plan.get("parameters", {}))
