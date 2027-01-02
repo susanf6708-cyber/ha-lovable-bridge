@@ -4,7 +4,7 @@ A small Home Assistant app that exposes selected Home Assistant entity metadata 
 
 ## Version
 
-1.10.0
+1.10.1
 
 ## Features in this version
 
@@ -57,6 +57,8 @@ Both endpoints are read-only, require `X-API-Key` (no admin key), and do not cal
 ## Matsal media player control (1.10.0)
 
 `POST /api/media_players/{entity_id}/command-plan` and `POST /api/media_players/{entity_id}/commands` provide only `media_play`, `media_pause`, `volume_set` (integer `volume_pct`, 0–100), and `volume_mute` (boolean `is_muted`) for the exact entity `media_player.unnamed_room_unnamed_room_2`. Both routes require API and admin keys. Every plan and execution reads Home Assistant's raw state and requires `group_members` to be exactly `["media_player.unnamed_room_unnamed_room_2"]`; missing, malformed, or grouped membership is denied. No group targets, generic service proxy, toggle, stop, or automatic retry are provided. Media plans use separate signing key, HMAC domain and replay database. The Lovable app must additionally gate this with `HA_MEDIA_CONTROL_ENABLED`, off by default. This bridge route alone does not activate dashboard controls.
+
+1.10.1: the device check accepts the model names `Era 100` and `Era 100 SL` (Home Assistant reports the Matsal speaker as `Era 100 SL`); manufacturer `Sonos`, platform `sonos` and the exact entity are still required, and any other model is denied.
 
 ## Configuration
 

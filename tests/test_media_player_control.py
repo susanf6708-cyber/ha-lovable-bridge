@@ -102,12 +102,32 @@ class MatsalMediaControlTests(unittest.TestCase):
         self.registry[0]["platform"] = "other"
         self.denied(lambda: self.plan(), 409)
         self.registry[0]["platform"] = "sonos"
-        self.devices[0]["model"] = "Other model"
+        for model in ("Other model", "Era 300", "Era 100 Pro", "era 100 sl", "Era 100 SL ", "", None, ["Era 100 SL"]):
+            self.devices[0]["model"] = model
+            self.denied(lambda: self.plan(), 409)
+        self.devices[0]["manufacturer"] = "Other"
+        self.devices[0]["model"] = "Era 100 SL"
         self.denied(lambda: self.plan(), 409)
+        self.devices[0]["manufacturer"] = "Sonos"
         self.devices[0]["model"] = "Era 100"
         self.devices.append(dict(self.devices[0]))
         self.registry[0]["device_id"] = "sonos-device"
         self.denied(lambda: self.plan(), 409)
+
+    def test_era_100_sl_as_reported_by_home_assistant_is_accepted(self):
+        self.devices[0]["model"] = "Era 100 SL"
+        planned = self.plan()
+        self.assertEqual(planned["plan"]["model"], "Era 100 SL")
+        self.assertEqual(planned["plan"]["target_entity_id"], MATSAL_PLAYER)
+        self.assertEqual(self.execute(planned)["status"], "dispatched")
+        self.assertEqual(self.calls, [("media_play", {"entity_id": MATSAL_PLAYER})])
+
+    def test_plan_is_rejected_when_model_changes_before_execution(self):
+        self.devices[0]["model"] = "Era 100 SL"
+        planned = self.plan()
+        self.devices[0]["model"] = "Era 100"
+        self.denied(lambda: self.execute(planned), 409)
+        self.assertEqual(self.calls, [])
 
     def test_pause_requires_playing(self):
         self.denied(lambda: self.plan("media_pause"), 409)
